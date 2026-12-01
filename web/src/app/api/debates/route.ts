@@ -3,12 +3,141 @@ import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { requestTopicBrief } from "@/lib/ai-service";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const debates = await prisma.debate.findMany({
-      where: { visibility: "PUBLIC" },
-      orderBy: { createdAt: "desc" },
-      take: 30,
+    const scope = request.nextUrl.searchParams.get("scope");
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    // Authenticated user's personal activity: Created, Participated, and Voted
+    if (scope === "mine") {
+      if (!user) {
+        return NextResponse.json(
+          { error: "Please sign in to view your debates." },
+          { status: 401 }
+        );
+      }
+
+      const [createdDebates, participations, votes] = await Promise.all([
+        prisma.debate.findMany({
+          where: { hostId: user.id },
+          orderBy: { createdAt: "desc" },
+          include: {
+            host: {
+              select: { id: true, displayName: true, username: true },
+            },
+            topicBrief: {
+              select: { id: true, coreSummary: true },
+            },
+            report: {
+              select: { id: true, generatedAt: true },
+            },
+            _count: {
+              select: {
+                participants: true,
+                votes: true,
+                factualClaims: true,
+              },
+            },
+          },
+        }),
+        prisma.debateParticipant.findMany({
+          where: {
+            userId: user.id,
+            debate: { hostId: { not: user.id } },
+          },
+          orderBy: { createdAt: "desc" },
+          include: {
+            debate: {
+              include: {
+                host: {
+                  select: { id: true, displayName: true, username: true },
+                },
+                topicBrief: {
+                  select: { id: true, coreSummary: true },
+                },
+                report: {
+                  select: { id: true, generatedAt: true },
+                },
+                _count: {
+                  select: {
+                    participants: true,
+                    votes: true,
+                    factualClaims: true,
+                  },
+                },
+              },
+            },
+          },
+        }),
+        prisma.vote.findMany({
+          where: { voterUserId: user.id },
+          orderBy: { createdAt: "desc" },
+          include: {
+            votedFor: {
+              include: {
+                user: {
+                  select: { displayName: true, username: true },
+                },
+              },
+            },
+            debate: {
+              include: {
+                host: {
+                  select: { id: true, displayName: true, username: true },
+                },
+                topicBrief: {
+                  select: { id: true, coreSummary: true },
+                },
+                report: {
+                  select: { id: true, generatedAt: true },
+                },
+                _count: {
+                  select: {
+                    participants: true,
+                    votes: true,
+                    factualClaims: true,
+                  },
+                },
+              },
+            },
+          },
+        }),
+      ]);
+
+      return NextResponse.json({
+        created: createdDebates.map((d) => ({
+          ...d,
+          myRole: "MODERATOR" as const,
+          myStatus: "APPROVED" as const,
+        })),
+        participated: participations.map((p) => ({
+          ...p.debate,
+          myRole: p.role,
+          myStatus: p.status,
+          joinedAt: p.joinedAt,
+        })),
+        voted: votes.map((v) => ({
+          ...v.debate,
+          votedAt: v.createdAt,
+          votedForName:
+            v.votedFor.user.displayName ??
+            v.votedFor.user.username ??
+            "Debater",
+        })),
+      });
+    }
+
+    // Default: Public Discovery Feed
+    const rawDebates = await prisma.debate.findMany({
+      where: {
+        visibility: "PUBLIC",
+        status: { not: "CANCELLED" },
+      },
+      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      take: 50,
       include: {
         host: {
           select: { id: true, displayName: true, username: true },
@@ -16,10 +145,49 @@ export async function GET() {
         topicBrief: {
           select: { id: true, coreSummary: true },
         },
+        report: {
+          select: { id: true, generatedAt: true },
+        },
+        participants: user
+          ? {
+              where: { userId: user.id },
+              select: { id: true, role: true, status: true },
+              take: 1,
+            }
+          : false,
         _count: {
-          select: { participants: true },
+          select: {
+            participants: true,
+            votes: true,
+            factualClaims: true,
+          },
         },
       },
+    });
+
+    const debates = rawDebates.map((debate) => {
+      const membership = Array.isArray(debate.participants)
+        ? debate.participants[0] ?? null
+        : null;
+
+      return {
+        id: debate.id,
+        title: debate.title,
+        topic: debate.topic,
+        description: debate.description,
+        category: debate.category,
+        durationMinutes: debate.durationMinutes,
+        visibility: debate.visibility,
+        status: debate.status,
+        maxDebaters: debate.maxDebaters,
+        startsAt: debate.startsAt,
+        createdAt: debate.createdAt,
+        host: debate.host,
+        topicBrief: debate.topicBrief,
+        report: debate.report,
+        _count: debate._count,
+        myParticipation: membership,
+      };
     });
 
     return NextResponse.json({ debates });
