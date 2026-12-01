@@ -64,9 +64,18 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label htmlFor="password" className="mb-1 block text-sm font-medium">
-              Password
-            </label>
+            <div className="mb-1 flex items-center justify-between">
+              <label htmlFor="password" className="block text-sm font-medium">
+                Password
+              </label>
+
+              <Link
+                href="/forgot-password"
+                className="text-sm font-medium text-gray-600 underline hover:text-black"
+              >
+                Forgot password?
+              </Link>
+            </div>
 
             <input
               id="password"
@@ -95,7 +104,7 @@ export default function LoginPage() {
         )}
 
         <p className="mt-6 text-sm text-gray-600">
-          Don't have an account?{" "}
+          Don&apos;t have an account?{" "}
           <Link href="/signup" className="font-medium text-black underline">
             Sign up
           </Link>
