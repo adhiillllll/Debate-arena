@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 
@@ -37,36 +37,53 @@ export default function FriendsPage() {
   const [sendingInvite, setSendingInvite] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
-
-  const loadPeers = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await fetch("/api/friends", { cache: "no-store" });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load community peers.");
-      }
-      setPeers(Array.isArray(data.peers) ? data.peers : []);
-      const hosted = Array.isArray(data.hostedDebates)
-        ? data.hostedDebates
-        : [];
-      setHostedDebates(hosted);
-      if (hosted.length > 0) {
-        setSelectedDebateId((prev) => prev || hosted[0].id);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load arena peers."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
+    let active = true;
+
+    async function loadPeers() {
+      try {
+        const response = await fetch("/api/friends", { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error ?? "Failed to load community peers.");
+        }
+        if (!active) return;
+        setPeers(Array.isArray(data.peers) ? data.peers : []);
+        const hosted = Array.isArray(data.hostedDebates)
+          ? data.hostedDebates
+          : [];
+        setHostedDebates(hosted);
+        if (hosted.length > 0) {
+          setSelectedDebateId((prev) => prev || hosted[0].id);
+        }
+        setError("");
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Could not load arena peers."
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
     void loadPeers();
-  }, [loadPeers]);
+
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  const refreshPeers = () => {
+    setLoading(true);
+    setError("");
+    setRefreshKey((prev) => prev + 1);
+  };
 
   const filteredPeers = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -139,7 +156,7 @@ export default function FriendsPage() {
 
             <button
               type="button"
-              onClick={() => void loadPeers()}
+              onClick={refreshPeers}
               disabled={loading}
               className="self-start rounded-xl border border-[#E7DFCF] bg-white px-4 py-2.5 text-sm font-semibold transition hover:bg-gray-50 disabled:opacity-50 sm:self-auto dark:border-[#3B4C63] dark:bg-[#20334E] dark:hover:bg-[#304765]"
             >

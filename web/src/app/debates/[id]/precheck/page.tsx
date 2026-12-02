@@ -63,29 +63,33 @@ function DebatePrecheckContent({
   const [validatingId, setValidatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
+  async function fetchPrecheckState() {
+    const response = await fetch(`/api/debates/${debateId}/precheck`);
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error ?? "Failed to load precheck data.");
+    }
+
+    setDebate(data.debate);
+    setRole(data.participant?.role ?? "");
+    setBrief(data.topicBrief ?? null);
+
+    const subMap: Record<string, SubmissionRecord> = {};
+    const draftMap: Record<string, string> = {};
+    for (const item of data.submissions ?? []) {
+      subMap[item.questionId] = item;
+      draftMap[item.questionId] = item.debaterResponse;
+    }
+    setSubmissions(subMap);
+    setDrafts((prev) => ({ ...draftMap, ...prev }));
+  }
+
   async function loadPrecheckData() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/debates/${debateId}/precheck`);
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load precheck data.");
-      }
-
-      setDebate(data.debate);
-      setRole(data.participant?.role ?? "");
-      setBrief(data.topicBrief ?? null);
-
-      const subMap: Record<string, SubmissionRecord> = {};
-      const draftMap: Record<string, string> = {};
-      for (const item of data.submissions ?? []) {
-        subMap[item.questionId] = item;
-        draftMap[item.questionId] = item.debaterResponse;
-      }
-      setSubmissions(subMap);
-      setDrafts((prev) => ({ ...draftMap, ...prev }));
+      await fetchPrecheckState();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -94,8 +98,48 @@ function DebatePrecheckContent({
   }
 
   useEffect(() => {
-    void loadPrecheckData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+
+    async function initPrecheck() {
+      try {
+        const response = await fetch(`/api/debates/${debateId}/precheck`);
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error ?? "Failed to load precheck data.");
+        }
+
+        if (!active) return;
+        setDebate(data.debate);
+        setRole(data.participant?.role ?? "");
+        setBrief(data.topicBrief ?? null);
+
+        const subMap: Record<string, SubmissionRecord> = {};
+        const draftMap: Record<string, string> = {};
+        for (const item of data.submissions ?? []) {
+          subMap[item.questionId] = item;
+          draftMap[item.questionId] = item.debaterResponse;
+        }
+        setSubmissions(subMap);
+        setDrafts((prev) => ({ ...draftMap, ...prev }));
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Something went wrong."
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void initPrecheck();
+
+    return () => {
+      active = false;
+    };
   }, [debateId]);
 
   async function handleGenerateBrief() {
@@ -232,7 +276,8 @@ function DebatePrecheckContent({
                 <section className="rounded-2xl border border-dashed border-[#D9AD60] bg-white p-6 text-center dark:bg-[#20334E]">
                   <p className="text-sm text-slate-600 dark:text-slate-300">
                     The AI Topic Brief has not been generated for this debate
-                    yet (ensure Uvicorn is running on port 8000).
+                    yet. Click below to generate the framing brief and precheck
+                    questions.
                   </p>
                   <button
                     type="button"

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 
@@ -34,6 +34,7 @@ function extractMetadata(userMetadata: Record<string, unknown> | undefined) {
 }
 
 export async function GET() {
+  await connection();
   try {
     const supabase = await createClient();
     const {

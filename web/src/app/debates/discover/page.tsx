@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 
@@ -74,29 +74,48 @@ export default function DiscoverDebatesPage() {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All Categories");
   const [status, setStatus] = useState<(typeof STATUSES)[number]>("All Statuses");
-
-  const loadPublicDebates = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await fetch("/api/debates", { cache: "no-store" });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load public debates.");
-      }
-      setDebates(Array.isArray(data.debates) ? data.debates : []);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load public debates."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
+    let active = true;
+
+    async function loadPublicDebates() {
+      try {
+        const response = await fetch("/api/debates", { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error ?? "Failed to load public debates.");
+        }
+        if (!active) return;
+        setDebates(Array.isArray(data.debates) ? data.debates : []);
+        setError("");
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not load public debates."
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
     void loadPublicDebates();
-  }, [loadPublicDebates]);
+
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  const refreshPublicDebates = () => {
+    setLoading(true);
+    setError("");
+    setRefreshKey((prev) => prev + 1);
+  };
 
   const filteredDebates = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -149,7 +168,7 @@ export default function DiscoverDebatesPage() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => void loadPublicDebates()}
+                onClick={refreshPublicDebates}
                 disabled={loading}
                 className="rounded-xl border border-[#D8DDE5] bg-white px-4 py-2.5 text-sm font-semibold transition hover:bg-[#FAFAF8] disabled:opacity-50 dark:border-[#52637C] dark:bg-[#20334E] dark:hover:bg-[#304765]"
               >

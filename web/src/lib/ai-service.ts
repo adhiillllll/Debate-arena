@@ -1,6 +1,3 @@
-const AI_SERVICE_URL =
-  process.env.AI_SERVICE_URL?.replace(/\/$/, "") ?? "http://127.0.0.1:8000";
-
 export type PrecheckQuestion = {
   question_id: string;
   question: string;
@@ -100,6 +97,17 @@ export type DebateReportResponsePayload = {
 };
 
 
+function getAiServiceUrl(): string {
+  const configured = process.env.AI_SERVICE_URL?.trim().replace(/\/$/, "");
+  if (configured) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AI service is not configured for this environment.");
+  }
+  return "http://127.0.0.1:8000";
+}
+
 function buildHeaders(): HeadersInit {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -110,6 +118,42 @@ function buildHeaders(): HeadersInit {
   return headers;
 }
 
+async function postToAiService<T>(
+  path: string,
+  body: unknown,
+  timeoutMs: number,
+  fallbackError: string
+): Promise<T> {
+  const baseUrl = getAiServiceUrl();
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: buildHeaders(),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: "no-store",
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === "TimeoutError") {
+      throw new Error("AI service request timed out. Please try again.");
+    }
+    throw new Error(
+      "AI service is currently unavailable. Please try again shortly."
+    );
+  }
+
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({}));
+    throw new Error(
+      errBody.detail ?? `${fallbackError} (${response.status})`
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
 export async function requestTopicBrief(input: {
   debate_id: string;
   title: string;
@@ -117,22 +161,12 @@ export async function requestTopicBrief(input: {
   description?: string | null;
   category?: string | null;
 }): Promise<TopicBriefPayload> {
-  const response = await fetch(`${AI_SERVICE_URL}/ai/topic-brief`, {
-    method: "POST",
-    headers: buildHeaders(),
-    body: JSON.stringify(input),
-    signal: AbortSignal.timeout(30_000),
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    const errBody = await response.json().catch(() => ({}));
-    throw new Error(
-      errBody.detail ?? `AI topic brief service returned ${response.status}`
-    );
-  }
-
-  return (await response.json()) as TopicBriefPayload;
+  return postToAiService<TopicBriefPayload>(
+    "/ai/topic-brief",
+    input,
+    30_000,
+    "AI topic brief service returned an error"
+  );
 }
 
 export async function requestPrecheckValidation(input: {
@@ -141,41 +175,21 @@ export async function requestPrecheckValidation(input: {
   question_id: string;
   debater_response: string;
 }): Promise<PrecheckValidationPayload> {
-  const response = await fetch(`${AI_SERVICE_URL}/ai/validate-precheck`, {
-    method: "POST",
-    headers: buildHeaders(),
-    body: JSON.stringify(input),
-    signal: AbortSignal.timeout(30_000),
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    const errBody = await response.json().catch(() => ({}));
-    throw new Error(
-      errBody.detail ?? `AI precheck validator returned ${response.status}`
-    );
-  }
-
-  return (await response.json()) as PrecheckValidationPayload;
+  return postToAiService<PrecheckValidationPayload>(
+    "/ai/validate-precheck",
+    input,
+    30_000,
+    "AI precheck validator returned an error"
+  );
 }
 
 export async function requestDebateReport(
   input: DebateReportRequestPayload
 ): Promise<DebateReportResponsePayload> {
-  const response = await fetch(`${AI_SERVICE_URL}/ai/generate-report`, {
-    method: "POST",
-    headers: buildHeaders(),
-    body: JSON.stringify(input),
-    signal: AbortSignal.timeout(45_000),
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    const errBody = await response.json().catch(() => ({}));
-    throw new Error(
-      errBody.detail ?? `AI report generator returned ${response.status}`
-    );
-  }
-
-  return (await response.json()) as DebateReportResponsePayload;
+  return postToAiService<DebateReportResponsePayload>(
+    "/ai/generate-report",
+    input,
+    45_000,
+    "AI report generator returned an error"
+  );
 }

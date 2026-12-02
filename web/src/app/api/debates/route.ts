@@ -1,9 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { requestTopicBrief } from "@/lib/ai-service";
 
 export async function GET(request: NextRequest) {
+  await connection();
   try {
     const scope = request.nextUrl.searchParams.get("scope");
     const supabase = await createClient();

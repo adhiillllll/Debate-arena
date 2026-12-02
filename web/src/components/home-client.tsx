@@ -10,7 +10,6 @@ import {
 import "@livekit/components-styles";
 import { useRoomContext } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
-import SignOutButton from "@/components/auth/signout-button";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 import DashboardOverview from "@/components/dashboard-overview";
 

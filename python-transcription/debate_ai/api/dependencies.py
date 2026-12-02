@@ -13,7 +13,7 @@ async def verify_internal_secret(
     ``X-Internal-Secret`` header on every request.  When the env var is
     unset the check is a no-op (open access).
     """
-    if INTERNAL_API_SECRET is None:
+    if not INTERNAL_API_SECRET:
         return  # No secret configured → allow all requests
 
     if x_internal_secret != INTERNAL_API_SECRET:

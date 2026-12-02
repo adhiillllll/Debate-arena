@@ -25,17 +25,17 @@ async function AuthenticatedHome() {
 
   const supabase = await createClient();
 
-  const { data, error } = await supabase.auth.getClaims();
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
 
-  if (error || !data?.claims?.sub) {
+  if (error || !user) {
     redirect("/login");
   }
 
-  const userId = data.claims.sub;
-  const email =
-    typeof data.claims.email === "string"
-      ? data.claims.email
-      : null;
+  const userId = user.id;
+  const email = user.email ?? null;
 
   const existingProfile = await prisma.user.findUnique({
     where: {

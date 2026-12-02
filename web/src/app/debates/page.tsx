@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 
@@ -105,45 +105,66 @@ export default function MyDebatesPage() {
   const [loading, setLoading] = useState(true);
   const [authRequired, setAuthRequired] = useState(false);
   const [error, setError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
 
-  const loadMyDebates = useCallback(async () => {
+  useEffect(() => {
+    let active = true;
+
+    async function loadMyDebates() {
+      try {
+        const response = await fetch("/api/debates?scope=mine", {
+          cache: "no-store",
+        });
+        const data = await response.json();
+
+        if (!active) return;
+
+        if (response.status === 401) {
+          setAuthRequired(true);
+          setGroups({ Created: [], Participated: [], Voted: [] });
+          setError("");
+          return;
+        }
+
+        if (!response.ok) {
+          throw new Error(data.error ?? "Failed to load your debates.");
+        }
+
+        setAuthRequired(false);
+        setError("");
+        setGroups({
+          Created: Array.isArray(data.created) ? data.created : [],
+          Participated: Array.isArray(data.participated)
+            ? data.participated
+            : [],
+          Voted: Array.isArray(data.voted) ? data.voted : [],
+        });
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Could not load your debates."
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadMyDebates();
+
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  const refreshMyDebates = () => {
     setLoading(true);
     setError("");
     setAuthRequired(false);
-
-    try {
-      const response = await fetch("/api/debates?scope=mine", {
-        cache: "no-store",
-      });
-      const data = await response.json();
-
-      if (response.status === 401) {
-        setAuthRequired(true);
-        setGroups({ Created: [], Participated: [], Voted: [] });
-        return;
-      }
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load your debates.");
-      }
-
-      setGroups({
-        Created: Array.isArray(data.created) ? data.created : [],
-        Participated: Array.isArray(data.participated) ? data.participated : [],
-        Voted: Array.isArray(data.voted) ? data.voted : [],
-      });
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load your debates."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadMyDebates();
-  }, [loadMyDebates]);
+    setRefreshKey((prev) => prev + 1);
+  };
 
   const currentDebates = groups[activeTab];
 
@@ -171,7 +192,7 @@ export default function MyDebatesPage() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => void loadMyDebates()}
+                onClick={refreshMyDebates}
                 disabled={loading}
                 className="rounded-xl border border-[#D8DDE5] bg-white px-4 py-2.5 text-sm font-semibold transition hover:bg-[#FAFAF8] disabled:opacity-50 dark:border-[#52637C] dark:bg-[#20334E] dark:hover:bg-[#304765]"
               >

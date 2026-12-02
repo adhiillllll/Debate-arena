@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 type DbDebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED" | "CANCELLED";
 
@@ -86,32 +87,47 @@ function getStatusBadge(status: DbDebateStatus) {
 }
 
 export default function DashboardOverview() {
+  const router = useRouter();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await fetch("/api/dashboard", { cache: "no-store" });
-      const payload = await response.json();
-      if (!response.ok) {
-        throw new Error(payload.error ?? "Failed to load dashboard.");
-      }
-      setData(payload as DashboardData);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load dashboard data."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
+    let active = true;
+
+    async function fetchDashboard() {
+      try {
+        const response = await fetch("/api/dashboard", { cache: "no-store" });
+        if (response.status === 401) {
+          router.replace("/login");
+          return;
+        }
+        const payload = await response.json();
+        if (!response.ok) {
+          throw new Error(payload.error ?? "Failed to load dashboard.");
+        }
+        if (active) {
+          setData(payload as DashboardData);
+          setLoading(false);
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not load dashboard data."
+          );
+          setLoading(false);
+        }
+      }
+    }
+
+    void fetchDashboard();
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   const metrics = data?.metrics;
 

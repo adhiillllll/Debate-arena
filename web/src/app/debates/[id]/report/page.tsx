@@ -64,30 +64,40 @@ function DebateReportContent({
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
 
-  async function loadReport() {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/debates/${debateId}/report`);
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load report.");
-      }
-      setDebateTitle(data.debate.title);
-      setDebateStatus(data.debate.status);
-      setCanGenerate(Boolean(data.canGenerate));
-      setStats(data.stats);
-      setReport(data.report ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load report.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
+    let active = true;
+
+    async function loadReport() {
+      try {
+        const response = await fetch(`/api/debates/${debateId}/report`);
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error ?? "Failed to load report.");
+        }
+        if (!active) return;
+        setDebateTitle(data.debate.title);
+        setDebateStatus(data.debate.status);
+        setCanGenerate(Boolean(data.canGenerate));
+        setStats(data.stats);
+        setReport(data.report ?? null);
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Could not load report."
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
     void loadReport();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    return () => {
+      active = false;
+    };
   }, [debateId]);
 
   async function handleGenerateReport() {
@@ -180,7 +190,7 @@ function DebateReportContent({
                   <p className="text-sm text-slate-600 dark:text-slate-300">
                     No analytical report has been generated yet for this debate.
                     {canGenerate
-                      ? " Ensure Uvicorn is running on port 8000, then click Generate Post-Debate Report."
+                      ? " Click Generate Post-Debate Report above to synthesize the transcript, evidence audits, and audience poll."
                       : " Ask the debate moderator to generate the final report."}
                   </p>
                 </section>
