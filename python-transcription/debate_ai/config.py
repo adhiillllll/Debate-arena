@@ -1,9 +1,10 @@
 """
 Centralised configuration: environment loading, API keys, model constants, and thresholds.
 
-Environment variables are loaded from the Next.js web directory:
-  - web/.env        → DATABASE_URL
-  - web/.env.local  → GEMINI_API_KEY, INTERNAL_API_SECRET (optional)
+Environment variables are read from the process environment (Render/Railway) or
+loaded locally from the Next.js web directory:
+- web/.env        -> DATABASE_URL
+- web/.env.local  -> GEMINI_API_KEY, INTERNAL_API_SECRET (optional)
 """
 
 import os
@@ -18,18 +19,23 @@ from google.genai import types
 # ---------------------------------------------------------------------------
 WEB_DIR = Path(__file__).resolve().parent.parent.parent / "web"
 
-load_dotenv(WEB_DIR / ".env")          # DATABASE_URL
-load_dotenv(WEB_DIR / ".env.local")    # GEMINI_API_KEY, INTERNAL_API_SECRET
+load_dotenv()                          # Optional python-transcription/.env
+load_dotenv(WEB_DIR / ".env")          # Local DATABASE_URL
+load_dotenv(WEB_DIR / ".env.local")    # Local GEMINI_API_KEY, INTERNAL_API_SECRET
 
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 INTERNAL_API_SECRET: str | None = os.getenv("INTERNAL_API_SECRET")
 
 if not GEMINI_API_KEY:
-    raise RuntimeError("GEMINI_API_KEY not found in web/.env.local")
+    raise RuntimeError(
+        "GEMINI_API_KEY is not set in environment variables or web/.env.local"
+    )
 
 if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL not found in web/.env")
+    raise RuntimeError(
+        "DATABASE_URL is not set in environment variables or web/.env"
+    )
 
 # ---------------------------------------------------------------------------
 # Embedding model
@@ -38,7 +44,7 @@ EMBEDDING_MODEL = "gemini-embedding-2"
 EMBEDDING_DIMENSIONS = 768
 
 # ---------------------------------------------------------------------------
-# Extraction & verification models  (primary → fallback chain)
+# Extraction & verification models  (primary -> fallback chain)
 # ---------------------------------------------------------------------------
 EXTRACTION_MODELS: list[str] = [
     "gemini-3.5-flash-lite",
