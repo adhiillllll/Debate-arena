@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, use } from "react";
+import { Suspense, useEffect, useState, use } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 
@@ -44,7 +44,7 @@ type StoredReport = {
   generatedAt: string;
 };
 
-export default function DebateReportPage({
+function DebateReportContent({
   params,
 }: {
   params: Promise<{ id: string }>;
@@ -355,5 +355,23 @@ export default function DebateReportPage({
         </div>
       </div>
     </main>
+  );
+}
+
+export default function DebateReportPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen items-center justify-center bg-[#F8F5EC] text-[#192F50] dark:bg-[#101D30] dark:text-[#F8F5EC]">
+          Loading post-debate analytical report...
+        </main>
+      }
+    >
+      <DebateReportContent params={params} />
+    </Suspense>
   );
 }

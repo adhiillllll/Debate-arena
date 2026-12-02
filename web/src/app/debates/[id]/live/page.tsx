@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, use } from "react";
+import { Suspense, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
 import {
   ControlBar,
@@ -48,7 +48,7 @@ type VoteTallyItem = {
   votes: number;
 };
 
-export default function LiveDebateRoomPage({
+function LiveDebateRoomContent({
   params,
 }: {
   params: Promise<{ id: string }>;
@@ -637,5 +637,23 @@ export default function LiveDebateRoomPage({
         </div>
       </div>
     </main>
+  );
+}
+
+export default function LiveDebateRoomPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen items-center justify-center bg-[#F8F5EC] text-[#192F50] dark:bg-[#101D30] dark:text-[#F8F5EC]">
+          Connecting to live debate arena...
+        </main>
+      }
+    >
+      <LiveDebateRoomContent params={params} />
+    </Suspense>
   );
 }
