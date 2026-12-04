@@ -193,3 +193,21 @@ export async function requestDebateReport(
     "AI report generator returned an error"
   );
 }
+
+export type EvidenceIngestPayload = {
+  source_id: string;
+  chunks_inserted: number;
+};
+
+export async function requestEvidenceIngest(input: {
+  title: string;
+  url: string;
+  content: string;
+}): Promise<EvidenceIngestPayload> {
+  return postToAiService<EvidenceIngestPayload>(
+    "/ai/ingest",
+    input,
+    45_000,
+    "AI evidence ingestion service returned an error"
+  );
+}

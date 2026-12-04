@@ -222,6 +222,7 @@ model DebateReport {
   debateId    String   @unique @db.Uuid
   summary     String
   reportData  Json
+  isPublished Boolean  @default(false)
   generatedAt DateTime @default(now()) @db.Timestamptz(6)
 
   debate Debate @relation(fields: [debateId], references: [id], onDelete: Cascade)
@@ -303,13 +304,14 @@ model FactualClaim {
 }
 
 model FactCheckResult {
-  id          String           @id @default(uuid()) @db.Uuid
-  claimId     String           @db.Uuid
-  modelName   String
-  verdict     FactCheckVerdict
-  confidence  Float?
-  explanation String
-  checkedAt   DateTime         @default(now()) @db.Timestamptz(6)
+  id           String           @id @default(uuid()) @db.Uuid
+  claimId      String           @db.Uuid
+  modelName    String
+  verdict      FactCheckVerdict
+  confidence   Float?
+  explanation  String
+  reviewStatus String           @default("PENDING")
+  checkedAt    DateTime         @default(now()) @db.Timestamptz(6)
 
   claim    FactualClaim        @relation(fields: [claimId], references: [id], onDelete: Cascade)
   evidence FactCheckEvidence[]

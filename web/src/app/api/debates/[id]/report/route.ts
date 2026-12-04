@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { requestDebateReport } from "@/lib/ai-service";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,6 +71,11 @@ export async function GET(
     const canGenerate =
       debate.hostId === user.id || myParticipant?.role === "MODERATOR";
 
+    const visibleReport =
+      debate.report && (canGenerate || debate.report.isPublished)
+        ? debate.report
+        : null;
+
     return NextResponse.json({
       debate: {
         id: debate.id,
@@ -81,8 +87,11 @@ export async function GET(
         status: debate.status,
       },
       canGenerate,
+      isPendingApproval: Boolean(
+        debate.report && !debate.report.isPublished && !canGenerate
+      ),
       stats: debate._count,
-      report: debate.report,
+      report: visibleReport,
     });
   } catch (error) {
     console.error("GET /api/debates/[id]/report error:", error);
@@ -114,6 +123,19 @@ export async function POST(
       return NextResponse.json(
         { error: "Authentication required." },
         { status: 401 }
+      );
+    }
+
+    const rl = checkRateLimit(`report:${user.id}`, 5, 10 * 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: `Rate limit exceeded. Please wait ${rl.retryAfterSeconds}s before regenerating the report.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rl.retryAfterSeconds) },
+        }
       );
     }
 
@@ -216,7 +238,7 @@ export async function POST(
       }),
       claims: debate.factualClaims.flatMap((c) => {
         const latest = c.results[0];
-        if (!latest) return [];
+        if (!latest || latest.reviewStatus === "DISMISSED") return [];
         const speaker = c.participantId
           ? participantLookup.get(c.participantId)
           : undefined;
@@ -248,6 +270,7 @@ export async function POST(
         debateId: debate.id,
         summary: generated.summary,
         reportData: generated.report_data,
+        isPublished: false,
       },
     });
 
@@ -261,6 +284,81 @@ export async function POST(
             ? error.message
             : "Failed to generate post-debate report.",
       },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id: debateId } = await params;
+
+    if (!UUID_REGEX.test(debateId)) {
+      return NextResponse.json({ error: "Invalid debate ID." }, { status: 400 });
+    }
+
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const debate = await prisma.debate.findUnique({
+      where: { id: debateId },
+      include: {
+        report: true,
+        participants: {
+          where: { userId: user.id },
+          take: 1,
+        },
+      },
+    });
+
+    if (!debate) {
+      return NextResponse.json({ error: "Debate not found." }, { status: 404 });
+    }
+
+    const isModerator =
+      debate.hostId === user.id ||
+      debate.participants[0]?.role === "MODERATOR";
+
+    if (!isModerator) {
+      return NextResponse.json(
+        { error: "Only the moderator can publish or unpublish the report." },
+        { status: 403 }
+      );
+    }
+
+    if (!debate.report) {
+      return NextResponse.json(
+        { error: "Generate the report before publishing it." },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json();
+    const isPublished = Boolean(body.isPublished);
+
+    const updated = await prisma.debateReport.update({
+      where: { debateId: debate.id },
+      data: { isPublished },
+    });
+
+    return NextResponse.json({ report: updated });
+  } catch (error) {
+    console.error("PATCH /api/debates/[id]/report error:", error);
+    return NextResponse.json(
+      { error: "Failed to update report publish status." },
       { status: 500 }
     );
   }

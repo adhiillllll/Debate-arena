@@ -149,7 +149,7 @@ export function LiveTranscriptPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room]);
 
-  // Group speakers dynamically (prioritizing DEBATER / MODERATOR roster)
+  // Group speakers dynamically (prioritizing DEBATER roster)
   const speakerGroups: Array<{
     key: string;
     label: string;
@@ -263,14 +263,17 @@ export function LiveTranscriptPanel({
 }
 
 export function LiveFactCheckPanel({
+  debateId,
   initialItems = [],
   canModerate = false,
 }: {
+  debateId?: string;
   initialItems?: LiveFactCheckItem[];
   canModerate?: boolean;
 }) {
   const room = useRoomContext();
   const [items, setItems] = useState<LiveFactCheckItem[]>(initialItems);
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   useEffect(() => {
     const handleDataReceived = (
@@ -317,15 +320,52 @@ export function LiveFactCheckPanel({
     };
   }, [room]);
 
-  function updateReviewStatus(
-    localId: string,
+  async function updateReviewStatus(
+    item: LiveFactCheckItem,
     status: "REVIEWED" | "DISMISSED"
   ) {
+    const previousStatus = item.reviewStatus;
+
+    // Optimistic UI update
     setItems((previous) =>
-      previous.map((item) =>
-        item.localId === localId ? { ...item, reviewStatus: status } : item
+      previous.map((entry) =>
+        entry.localId === item.localId
+          ? { ...entry, reviewStatus: status }
+          : entry
       )
     );
+
+    if (!debateId || !item.factCheckResultId) {
+      return;
+    }
+
+    setSavingId(item.localId);
+    try {
+      const response = await fetch(`/api/debates/${debateId}/live`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "review_fact_check",
+          factCheckResultId: item.factCheckResultId,
+          reviewStatus: status,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to persist moderator review status.");
+      }
+    } catch (err) {
+      console.error("Fact-check review persistence failed:", err);
+      setItems((previous) =>
+        previous.map((entry) =>
+          entry.localId === item.localId
+            ? { ...entry, reviewStatus: previousStatus }
+            : entry
+        )
+      );
+    } finally {
+      setSavingId(null);
+    }
   }
 
   return (
@@ -358,6 +398,7 @@ export function LiveFactCheckPanel({
               VERDICT_STYLES.INSUFFICIENT_EVIDENCE;
             const confidencePct = Math.round((item.confidence ?? 0) * 100);
             const isDismissed = item.reviewStatus === "DISMISSED";
+            const isSaving = savingId === item.localId;
 
             return (
               <article
@@ -464,21 +505,25 @@ export function LiveFactCheckPanel({
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() =>
-                          updateReviewStatus(item.localId, "REVIEWED")
-                        }
-                        className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                        disabled={isSaving}
+                        onClick={() => void updateReviewStatus(item, "REVIEWED")}
+                        className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                       >
-                        Mark Reviewed
+                        {item.reviewStatus === "REVIEWED"
+                          ? "Reviewed ✓"
+                          : "Mark Reviewed"}
                       </button>
                       <button
                         type="button"
+                        disabled={isSaving}
                         onClick={() =>
-                          updateReviewStatus(item.localId, "DISMISSED")
+                          void updateReviewStatus(item, "DISMISSED")
                         }
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                       >
-                        Dismiss
+                        {item.reviewStatus === "DISMISSED"
+                          ? "Dismissed"
+                          : "Dismiss"}
                       </button>
                     </div>
                   </div>

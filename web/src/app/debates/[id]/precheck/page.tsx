@@ -44,6 +44,26 @@ type DebateSummary = {
   status: string;
 };
 
+type LinkedEvidenceSource = {
+  linkId: string;
+  addedAt: string;
+  sourceId: string;
+  title: string;
+  publisher: string | null;
+  url: string;
+  sourceType: string;
+  retrievedAt: string;
+  chunkCount: number;
+};
+
+const SOURCE_TYPE_OPTIONS = [
+  { value: "GOVERNMENT", label: "Government / Official" },
+  { value: "RESEARCH_PAPER", label: "Research Paper" },
+  { value: "NEWS", label: "News Report" },
+  { value: "ORGANIZATION", label: "Organization / NGO" },
+  { value: "OTHER", label: "Other Reference" },
+];
+
 function DebatePrecheckContent({
   params,
 }: {
@@ -58,38 +78,49 @@ function DebatePrecheckContent({
     Record<string, SubmissionRecord>
   >({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [evidenceSources, setEvidenceSources] = useState<
+    LinkedEvidenceSource[]
+  >([]);
+
+  // Evidence uploader state (Moderator-only)
+  const [evTitle, setEvTitle] = useState("");
+  const [evUrl, setEvUrl] = useState("");
+  const [evPublisher, setEvPublisher] = useState("");
+  const [evSourceType, setEvSourceType] = useState("RESEARCH_PAPER");
+  const [evContent, setEvContent] = useState("");
+  const [ingesting, setIngesting] = useState(false);
+  const [ingestNotice, setIngestNotice] = useState("");
+  const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [validatingId, setValidatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
-  async function fetchPrecheckState() {
-    const response = await fetch(`/api/debates/${debateId}/precheck`);
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error ?? "Failed to load precheck data.");
-    }
-
-    setDebate(data.debate);
-    setRole(data.participant?.role ?? "");
-    setBrief(data.topicBrief ?? null);
-
-    const subMap: Record<string, SubmissionRecord> = {};
-    const draftMap: Record<string, string> = {};
-    for (const item of data.submissions ?? []) {
-      subMap[item.questionId] = item;
-      draftMap[item.questionId] = item.debaterResponse;
-    }
-    setSubmissions(subMap);
-    setDrafts((prev) => ({ ...draftMap, ...prev }));
-  }
-
   async function loadPrecheckData() {
     setLoading(true);
     setError("");
     try {
-      await fetchPrecheckState();
+      const response = await fetch(`/api/debates/${debateId}/precheck`);
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error ?? "Failed to load precheck data.");
+      }
+
+      setDebate(data.debate);
+      setRole(data.participant?.role ?? "");
+      setBrief(data.topicBrief ?? null);
+      setEvidenceSources(data.evidenceSources ?? []);
+
+      const subMap: Record<string, SubmissionRecord> = {};
+      const draftMap: Record<string, string> = {};
+      for (const item of data.submissions ?? []) {
+        subMap[item.questionId] = item;
+        draftMap[item.questionId] = item.debaterResponse;
+      }
+      setSubmissions(subMap);
+      setDrafts((prev) => ({ ...draftMap, ...prev }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -98,48 +129,8 @@ function DebatePrecheckContent({
   }
 
   useEffect(() => {
-    let active = true;
-
-    async function initPrecheck() {
-      try {
-        const response = await fetch(`/api/debates/${debateId}/precheck`);
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.error ?? "Failed to load precheck data.");
-        }
-
-        if (!active) return;
-        setDebate(data.debate);
-        setRole(data.participant?.role ?? "");
-        setBrief(data.topicBrief ?? null);
-
-        const subMap: Record<string, SubmissionRecord> = {};
-        const draftMap: Record<string, string> = {};
-        for (const item of data.submissions ?? []) {
-          subMap[item.questionId] = item;
-          draftMap[item.questionId] = item.debaterResponse;
-        }
-        setSubmissions(subMap);
-        setDrafts((prev) => ({ ...draftMap, ...prev }));
-      } catch (err) {
-        if (active) {
-          setError(
-            err instanceof Error ? err.message : "Something went wrong."
-          );
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    }
-
-    void initPrecheck();
-
-    return () => {
-      active = false;
-    };
+    void loadPrecheckData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debateId]);
 
   async function handleGenerateBrief() {
@@ -163,6 +154,85 @@ function DebatePrecheckContent({
     } finally {
       setGenerating(false);
     }
+  }
+
+  async function handleIngestEvidence(e: React.FormEvent) {
+    e.preventDefault();
+    if (!evTitle.trim() || !evUrl.trim() || !evContent.trim()) return;
+
+    setIngesting(true);
+    setError("");
+    setIngestNotice("");
+    try {
+      const response = await fetch(`/api/debates/${debateId}/precheck`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "ingest_evidence",
+          title: evTitle.trim(),
+          url: evUrl.trim(),
+          publisher: evPublisher.trim() || null,
+          sourceType: evSourceType,
+          content: evContent.trim(),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error ?? "Failed to ingest evidence source.");
+      }
+
+      setIngestNotice(
+        `Indexed "${evTitle.trim()}" into pgvector (${data.chunksInserted} chunk${
+          data.chunksInserted === 1 ? "" : "s"
+        }) and linked to this debate.`
+      );
+      setEvTitle("");
+      setEvUrl("");
+      setEvPublisher("");
+      setEvContent("");
+      await loadPrecheckData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Evidence ingestion failed."
+      );
+    } finally {
+      setIngesting(false);
+    }
+  }
+
+  async function handleUnlinkEvidence(sourceId: string) {
+    setUnlinkingId(sourceId);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/debates/${debateId}/precheck?sourceId=${encodeURIComponent(sourceId)}`,
+        { method: "DELETE" }
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error ?? "Failed to unlink evidence.");
+      }
+      setEvidenceSources((prev) =>
+        prev.filter((item) => item.sourceId !== sourceId)
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not unlink evidence."
+      );
+    } finally {
+      setUnlinkingId(null);
+    }
+  }
+
+  async function handleTextFileLoad(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setEvContent(text);
+    if (!evTitle.trim()) {
+      setEvTitle(file.name.replace(/\.[^/.]+$/, ""));
+    }
+    e.target.value = "";
   }
 
   async function handleValidateQuestion(questionId: string) {
@@ -210,6 +280,7 @@ function DebatePrecheckContent({
     (q) => submissions[q.question_id]?.isValid
   ).length;
   const allPassed = questions.length > 0 && passedCount === questions.length;
+  const isModerator = role === "MODERATOR";
 
   return (
     <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC]">
@@ -257,7 +328,9 @@ function DebatePrecheckContent({
                     </span>
 
                     <span className="text-xs font-medium text-slate-500">
-                      Readiness: {passedCount}/{questions.length} Passed
+                      Readiness: {passedCount}/{questions.length} Passed ·{" "}
+                      {evidenceSources.length} Reference Source
+                      {evidenceSources.length === 1 ? "" : "s"}
                     </span>
                   </div>
 
@@ -271,13 +344,211 @@ function DebatePrecheckContent({
                 </header>
               )}
 
+              {/* Curated Reference Evidence Library */}
+              <section className="mb-8 rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-bold">
+                      Curated Reference Evidence Library
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-300">
+                      Sources indexed into pgvector (768d) for live RAG claim
+                      verification and precheck grounding.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
+                    {evidenceSources.length} Linked
+                  </span>
+                </div>
+
+                {ingestNotice && (
+                  <div className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
+                    {ingestNotice}
+                  </div>
+                )}
+
+                {isModerator && (
+                  <form
+                    onSubmit={(e) => void handleIngestEvidence(e)}
+                    className="mt-5 space-y-4 rounded-xl border border-[#E5DFD2] bg-[#FAFAF8] p-4 dark:border-[#3B4C63] dark:bg-[#172940]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-[#B58A42] dark:text-[#D9AD60]">
+                        Add Reference Document (Moderator Only)
+                      </h3>
+                      <label className="cursor-pointer rounded-lg border border-[#D8DDE5] bg-white px-2.5 py-1 text-xs font-semibold text-[#192F50] hover:bg-slate-50 dark:border-[#52637C] dark:bg-[#20334E] dark:text-[#F8F5EC]">
+                        Load .txt / .md File
+                        <input
+                          type="file"
+                          accept=".txt,.md,text/plain,text/markdown"
+                          onChange={(e) => void handleTextFileLoad(e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold">
+                          Document Title *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={evTitle}
+                          onChange={(e) => setEvTitle(e.target.value)}
+                          placeholder="e.g., WHO 2025 Global Air Quality Report"
+                          className="w-full rounded-xl border border-[#D8DDE5] bg-white px-3 py-2 text-sm outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#20334E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold">
+                          Canonical Source URL *
+                        </label>
+                        <input
+                          type="url"
+                          required
+                          value={evUrl}
+                          onChange={(e) => setEvUrl(e.target.value)}
+                          placeholder="https://..."
+                          className="w-full rounded-xl border border-[#D8DDE5] bg-white px-3 py-2 text-sm outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#20334E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold">
+                          Source Classification
+                        </label>
+                        <select
+                          value={evSourceType}
+                          onChange={(e) => setEvSourceType(e.target.value)}
+                          className="w-full rounded-xl border border-[#D8DDE5] bg-white px-3 py-2 text-sm outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#20334E]"
+                        >
+                          {SOURCE_TYPE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold">
+                          Publisher / Institution (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={evPublisher}
+                          onChange={(e) => setEvPublisher(e.target.value)}
+                          placeholder="e.g., World Health Organization"
+                          className="w-full rounded-xl border border-[#D8DDE5] bg-white px-3 py-2 text-sm outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#20334E]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold">
+                        Reference Passage / Full Text *
+                      </label>
+                      <textarea
+                        rows={4}
+                        required
+                        value={evContent}
+                        onChange={(e) => setEvContent(e.target.value)}
+                        placeholder="Paste factual excerpts, policy text, or research findings to chunk and embed (min 40 characters)..."
+                        className="w-full rounded-xl border border-[#D8DDE5] bg-white p-3 text-sm outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#20334E]"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-500">
+                        {evContent.trim().length} chars
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={
+                          ingesting ||
+                          !evTitle.trim() ||
+                          !evUrl.trim() ||
+                          evContent.trim().length < 40
+                        }
+                        className="rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white hover:bg-[#304765] disabled:opacity-50 dark:bg-[#D9AD60] dark:text-[#101D30]"
+                      >
+                        {ingesting
+                          ? "Chunking & Embedding..."
+                          : "Ingest & Link Evidence"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {evidenceSources.length === 0 ? (
+                  <p className="mt-4 text-xs text-slate-500 dark:text-slate-300">
+                    No debate-specific reference sources linked yet.
+                    {isModerator
+                      ? " Add trusted documents above so live claims can be verified against curated sources."
+                      : " The moderator has not attached debate-specific reference documents yet."}
+                  </p>
+                ) : (
+                  <ul className="mt-4 divide-y divide-[#E5DFD2] dark:divide-[#3B4C63]">
+                    {evidenceSources.map((src) => (
+                      <li
+                        key={src.linkId}
+                        className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-[#F3EBDD] px-2 py-0.5 text-[11px] font-bold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
+                              {src.sourceType.replace("_", " ")}
+                            </span>
+                            <span className="text-sm font-semibold">
+                              {src.title}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              ({src.chunkCount} chunk
+                              {src.chunkCount === 1 ? "" : "s"})
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            {src.publisher && <span>{src.publisher} ·</span>}
+                            <a
+                              href={src.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="truncate text-[#B58A42] hover:underline dark:text-[#D9AD60]"
+                            >
+                              {src.url}
+                            </a>
+                          </div>
+                        </div>
+
+                        {isModerator && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleUnlinkEvidence(src.sourceId)
+                            }
+                            disabled={unlinkingId === src.sourceId}
+                            className="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                          >
+                            {unlinkingId === src.sourceId
+                              ? "Removing..."
+                              : "Unlink"}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
               {/* Topic Brief Overview */}
               {!brief ? (
                 <section className="rounded-2xl border border-dashed border-[#D9AD60] bg-white p-6 text-center dark:bg-[#20334E]">
                   <p className="text-sm text-slate-600 dark:text-slate-300">
                     The AI Topic Brief has not been generated for this debate
-                    yet. Click below to generate the framing brief and precheck
-                    questions.
+                    yet.
                   </p>
                   <button
                     type="button"
@@ -297,7 +568,7 @@ function DebatePrecheckContent({
                       <h2 className="text-lg font-bold">
                         AI Topic Brief & Core Framing
                       </h2>
-                      {role === "MODERATOR" && (
+                      {isModerator && (
                         <button
                           type="button"
                           onClick={() => void handleGenerateBrief()}

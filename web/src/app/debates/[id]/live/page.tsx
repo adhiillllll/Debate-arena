@@ -30,6 +30,15 @@ type LiveDebateInfo = {
   coreSummary: string | null;
 };
 
+type DebateRoundItem = {
+  id: string;
+  roundNumber: number;
+  title: string;
+  durationSeconds: number;
+  startedAt: string | null;
+  endedAt: string | null;
+};
+
 type TokenConnection = {
   serverUrl: string;
   token: string;
@@ -48,6 +57,17 @@ type VoteTallyItem = {
   votes: number;
 };
 
+function formatClock(totalSeconds: number): string {
+  const abs = Math.abs(Math.floor(totalSeconds));
+  const mins = Math.floor(abs / 60);
+  const secs = abs % 60;
+  const formatted = `${String(mins).padStart(2, "0")}:${String(secs).padStart(
+    2,
+    "0"
+  )}`;
+  return totalSeconds < 0 ? `-${formatted}` : formatted;
+}
+
 function LiveDebateRoomContent({
   params,
 }: {
@@ -57,6 +77,8 @@ function LiveDebateRoomContent({
   const initializedRef = useRef(false);
 
   const [debate, setDebate] = useState<LiveDebateInfo | null>(null);
+  const [rounds, setRounds] = useState<DebateRoundItem[]>([]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [participants, setParticipants] = useState<RoomParticipantSummary[]>(
     []
   );
@@ -74,12 +96,20 @@ function LiveDebateRoomContent({
   );
   const [loading, setLoading] = useState(true);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [updatingRound, setUpdatingRound] = useState(false);
   const [updatingParticipantId, setUpdatingParticipantId] = useState<
     string | null
   >(null);
   const [submittingVoteId, setSubmittingVoteId] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   async function refreshVotes() {
     try {
@@ -104,6 +134,7 @@ function LiveDebateRoomContent({
       const roomData = await roomRes.json();
       if (roomRes.ok) {
         setDebate(roomData.debate);
+        setRounds(roomData.rounds ?? []);
         setParticipants(roomData.participants ?? []);
       }
       const voteData = await voteRes.json();
@@ -154,6 +185,7 @@ function LiveDebateRoomContent({
           participant: tokenData.participant,
         });
         setDebate(roomData.debate);
+        setRounds(roomData.rounds ?? []);
         setParticipants(roomData.participants ?? []);
         setInitialTranscripts(roomData.transcripts ?? []);
         setInitialFactChecks(roomData.factChecks ?? []);
@@ -202,10 +234,39 @@ function LiveDebateRoomContent({
       setDebate((prev) =>
         prev ? { ...prev, status: data.debate.status } : prev
       );
+      if (Array.isArray(data.rounds)) {
+        setRounds(data.rounds);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Status update failed.");
     } finally {
       setUpdatingStatus(false);
+    }
+  }
+
+  async function handleRoundAction(
+    action: "init_rounds" | "next_round" | "start_round" | "reset_round_timer",
+    roundId?: string
+  ) {
+    setUpdatingRound(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/debates/${debateId}/live`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, roundId }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not update debate round.");
+      }
+      if (Array.isArray(data.rounds)) {
+        setRounds(data.rounds);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Round update failed.");
+    } finally {
+      setUpdatingRound(false);
     }
   }
 
@@ -262,6 +323,17 @@ function LiveDebateRoomContent({
   const canModerate = connection?.participant.role === "MODERATOR";
   const canSpeak = connection?.participant.canPublish ?? false;
   const debaterCount = participants.filter((p) => p.role === "DEBATER").length;
+
+  const activeRound =
+    rounds.find((r) => r.startedAt !== null && r.endedAt === null) ?? null;
+
+  let remainingSeconds: number | null = null;
+  if (activeRound?.startedAt) {
+    const elapsedSec = Math.floor(
+      (nowMs - new Date(activeRound.startedAt).getTime()) / 1000
+    );
+    remainingSeconds = activeRound.durationSeconds - elapsedSec;
+  }
 
   return (
     <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC]">
@@ -406,6 +478,147 @@ function LiveDebateRoomContent({
                     </div>
                   )}
 
+                  {/* Debate Rounds & Moderator Timer Controls */}
+                  <div className="mt-4 border-t border-slate-100 pt-4 dark:border-[#3B4C63]">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                          Debate Rounds & Live Timer
+                        </span>
+                        {activeRound && remainingSeconds !== null ? (
+                          <p className="mt-1 text-sm font-bold text-[#192F50] dark:text-[#F8F5EC]">
+                            Round {activeRound.roundNumber}:{" "}
+                            {activeRound.title} ·{" "}
+                            <span
+                              className={
+                                remainingSeconds < 0
+                                  ? "text-red-600 dark:text-red-400"
+                                  : remainingSeconds <= 30
+                                  ? "text-amber-600 dark:text-amber-400"
+                                  : "text-emerald-700 dark:text-emerald-400"
+                              }
+                            >
+                              {remainingSeconds < 0
+                                ? `${formatClock(Math.abs(remainingSeconds))} Overtime`
+                                : `${formatClock(remainingSeconds)} remaining`}
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-xs text-slate-500">
+                            {rounds.length === 0
+                              ? "Standard 4-round structure ready to initialize."
+                              : rounds.every((r) => r.endedAt !== null)
+                              ? "All scheduled rounds completed."
+                              : "Waiting for moderator to start the next round."}
+                          </p>
+                        )}
+                      </div>
+
+                      {canModerate && debate.status !== "ENDED" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {rounds.length === 0 ? (
+                            <button
+                              type="button"
+                              disabled={updatingRound}
+                              onClick={() =>
+                                void handleRoundAction("init_rounds")
+                              }
+                              className="rounded-xl border border-[#192F50] px-3 py-1.5 text-xs font-semibold text-[#192F50] hover:bg-slate-100 disabled:opacity-50 dark:border-[#D9AD60] dark:text-[#D9AD60]"
+                            >
+                              {updatingRound
+                                ? "Setting up..."
+                                : "Initialize 4-Round Format"}
+                            </button>
+                          ) : (
+                            <>
+                              {activeRound && (
+                                <button
+                                  type="button"
+                                  disabled={updatingRound}
+                                  onClick={() =>
+                                    void handleRoundAction("reset_round_timer")
+                                  }
+                                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-[#52637C]"
+                                >
+                                  Restart Timer
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={updatingRound}
+                                onClick={() =>
+                                  void handleRoundAction("next_round")
+                                }
+                                className="rounded-xl bg-[#192F50] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#304765] disabled:opacity-50 dark:bg-[#D9AD60] dark:text-[#101D30]"
+                              >
+                                {updatingRound
+                                  ? "Updating..."
+                                  : activeRound
+                                  ? "Next Round →"
+                                  : "Start Round 1 →"}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {rounds.length > 0 && (
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                        {rounds.map((r) => {
+                          const isCurrent =
+                            r.startedAt !== null && r.endedAt === null;
+                          const isDone = r.endedAt !== null;
+
+                          return (
+                            <div
+                              key={r.id}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                                isCurrent
+                                  ? "border-[#B58A42] bg-[#F8F5EC] font-semibold dark:border-[#D9AD60] dark:bg-[#172940]"
+                                  : isDone
+                                  ? "border-slate-200 bg-slate-50 opacity-70 dark:border-[#3B4C63] dark:bg-[#172940]"
+                                  : "border-slate-200 bg-[#FAFAF8] dark:border-[#3B4C63] dark:bg-[#172940]"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold">
+                                  {r.roundNumber}. {r.title}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  {Math.round(r.durationSeconds / 60)} min ·{" "}
+                                  {isCurrent
+                                    ? "Active"
+                                    : isDone
+                                    ? "Completed"
+                                    : "Queued"}
+                                </p>
+                              </div>
+
+                              {canModerate &&
+                                debate.status !== "ENDED" &&
+                                !isCurrent && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingRound}
+                                    onClick={() =>
+                                      void handleRoundAction(
+                                        "start_round",
+                                        r.id
+                                      )
+                                    }
+                                    className="shrink-0 rounded border border-slate-300 px-2 py-0.5 text-[11px] font-medium hover:bg-white disabled:opacity-50 dark:border-[#52637C]"
+                                  >
+                                    Start
+                                  </button>
+                                )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
                   {/* Participant Roster & Role Controls */}
                   <div className="mt-4 border-t border-slate-100 pt-4 dark:border-[#3B4C63]">
                     <div className="mb-2 flex items-center justify-between">
@@ -510,6 +723,7 @@ function LiveDebateRoomContent({
                     />
 
                     <LiveFactCheckPanel
+                      debateId={debateId}
                       initialItems={initialFactChecks}
                       canModerate={canModerate}
                     />

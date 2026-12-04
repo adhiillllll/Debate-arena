@@ -6,6 +6,7 @@ import {
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const AGENT_NAME = "gemini-transcriber";
 const UUID_REGEX =
@@ -102,6 +103,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Authentication required to join a live room." },
         { status: 401 }
+      );
+    }
+
+    const rl = checkRateLimit(`livekit-token:${user.id}`, 20, 5 * 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many room connection attempts. Try again in ${rl.retryAfterSeconds}s.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rl.retryAfterSeconds) },
+        }
       );
     }
 

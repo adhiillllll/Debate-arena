@@ -41,6 +41,7 @@ type StoredReport = {
   debateId: string;
   summary: string;
   reportData: ReportData;
+  isPublished: boolean;
   generatedAt: string;
 };
 
@@ -54,6 +55,7 @@ function DebateReportContent({
   const [debateTitle, setDebateTitle] = useState("");
   const [debateStatus, setDebateStatus] = useState("");
   const [canGenerate, setCanGenerate] = useState(false);
+  const [isPendingApproval, setIsPendingApproval] = useState(false);
   const [stats, setStats] = useState<{
     transcripts: number;
     factualClaims: number;
@@ -62,42 +64,34 @@ function DebateReportContent({
   const [report, setReport] = useState<StoredReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [togglingPublish, setTogglingPublish] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadReport() {
-      try {
-        const response = await fetch(`/api/debates/${debateId}/report`);
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error ?? "Failed to load report.");
-        }
-        if (!active) return;
-        setDebateTitle(data.debate.title);
-        setDebateStatus(data.debate.status);
-        setCanGenerate(Boolean(data.canGenerate));
-        setStats(data.stats);
-        setReport(data.report ?? null);
-      } catch (err) {
-        if (active) {
-          setError(
-            err instanceof Error ? err.message : "Could not load report."
-          );
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
+  async function loadReport() {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/debates/${debateId}/report`);
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error ?? "Failed to load report.");
       }
+      setDebateTitle(data.debate.title);
+      setDebateStatus(data.debate.status);
+      setCanGenerate(Boolean(data.canGenerate));
+      setIsPendingApproval(Boolean(data.isPendingApproval));
+      setStats(data.stats);
+      setReport(data.report ?? null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load report.");
+    } finally {
+      setLoading(false);
     }
+  }
 
+  useEffect(() => {
     void loadReport();
-
-    return () => {
-      active = false;
-    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debateId]);
 
   async function handleGenerateReport() {
@@ -112,12 +106,37 @@ function DebateReportContent({
         throw new Error(data.error ?? "Failed to generate report.");
       }
       setReport(data.report);
+      setIsPendingApproval(false);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Report generation failed."
       );
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function handleTogglePublish() {
+    if (!report) return;
+    setTogglingPublish(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/debates/${debateId}/report`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isPublished: !report.isPublished }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error ?? "Failed to update publish status.");
+      }
+      setReport(data.report);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Publish status update failed."
+      );
+    } finally {
+      setTogglingPublish(false);
     }
   }
 
@@ -138,18 +157,39 @@ function DebateReportContent({
             </Link>
 
             {canGenerate && (
-              <button
-                type="button"
-                onClick={() => void handleGenerateReport()}
-                disabled={generating}
-                className="rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white hover:bg-[#304765] disabled:opacity-50 dark:bg-[#D9AD60] dark:text-[#101D30]"
-              >
-                {generating
-                  ? "Synthesizing Analytical Report..."
-                  : report
-                  ? "Regenerate Report"
-                  : "Generate Post-Debate Report"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {report && (
+                  <button
+                    type="button"
+                    onClick={() => void handleTogglePublish()}
+                    disabled={togglingPublish}
+                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                      report.isPublished
+                        ? "border border-emerald-600 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                        : "bg-emerald-700 text-white hover:bg-emerald-800"
+                    }`}
+                  >
+                    {togglingPublish
+                      ? "Updating..."
+                      : report.isPublished
+                      ? "Published ✓ (Click to Unpublish)"
+                      : "Approve & Publish Report"}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateReport()}
+                  disabled={generating}
+                  className="rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white hover:bg-[#304765] disabled:opacity-50 dark:bg-[#D9AD60] dark:text-[#101D30]"
+                >
+                  {generating
+                    ? "Synthesizing Analytical Report..."
+                    : report
+                    ? "Regenerate Report"
+                    : "Generate Post-Debate Report"}
+                </button>
+              </div>
             )}
           </div>
 
@@ -170,9 +210,24 @@ function DebateReportContent({
 
               <header className="mb-6 rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                    Post-Debate Analytical Report · Status: {debateStatus}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
+                      Post-Debate Analytical Report · Status: {debateStatus}
+                    </span>
+                    {report && (
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          report.isPublished
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {report.isPublished
+                          ? "Published to Participants"
+                          : "Draft (Moderator Preview Only)"}
+                      </span>
+                    )}
+                  </div>
 
                   {stats && (
                     <span className="text-xs text-slate-500">
@@ -188,10 +243,11 @@ function DebateReportContent({
               {!data ? (
                 <section className="rounded-2xl border border-dashed border-[#D9AD60] bg-white p-8 text-center dark:bg-[#20334E]">
                   <p className="text-sm text-slate-600 dark:text-slate-300">
-                    No analytical report has been generated yet for this debate.
-                    {canGenerate
-                      ? " Click Generate Post-Debate Report above to synthesize the transcript, evidence audits, and audience poll."
-                      : " Ask the debate moderator to generate the final report."}
+                    {isPendingApproval
+                      ? "The post-debate analytical report has been drafted and is awaiting moderator approval before publication."
+                      : canGenerate
+                      ? "No analytical report has been generated yet. Click Generate Post-Debate Report to synthesize the transcript and fact-check audit."
+                      : "No analytical report has been published yet for this debate."}
                   </p>
                 </section>
               ) : (
