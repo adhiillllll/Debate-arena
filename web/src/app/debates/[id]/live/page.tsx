@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LiveKitRoom, RoomAudioRenderer, useRoomContext, useParticipants, useSpeakingParticipants, useLocalParticipant } from "@livekit/components-react";
@@ -33,6 +33,14 @@ function clock(seconds: number) {
 }
 
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
+  return (
+    <Suspense fallback={<main className="arena-room">Loading live debate room…</main>}>
+      <LiveDebateContent params={params} />
+    </Suspense>
+  );
+}
+
+function LiveDebateContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   return <RoomEntry key={id} id={id} />;
 }
