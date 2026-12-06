@@ -84,6 +84,7 @@ model User {
   debateParticipations DebateParticipant[]
 
   votes Vote[]
+  comments DebateComment[]
 
   @@map("profiles")
 }
@@ -99,6 +100,7 @@ model Debate {
   status      DebateStatus     @default(DRAFT)
   hostId      String           @db.Uuid
   maxDebaters Int              @default(2)
+  audienceCommentsEnabled Boolean @default(true)
   startsAt    DateTime?        @db.Timestamptz(6)
   createdAt   DateTime         @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime         @updatedAt @db.Timestamptz(6)
@@ -106,6 +108,7 @@ model Debate {
   host User @relation("DebateHost", fields: [hostId], references: [id], onDelete: Restrict)
 
   participants DebateParticipant[]
+  comments DebateComment[]
 
   rounds DebateRound[]
 
@@ -126,6 +129,21 @@ model Debate {
   @@index([visibility, status])
   @@index([hostId])
   @@map("debates")
+}
+
+model DebateComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  debateId  String   @db.Uuid
+  userId    String   @db.Uuid
+  stance    String?
+  content   String
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  debate Debate @relation(fields: [debateId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([debateId, createdAt, id])
+  @@map("debate_comments")
 }
 
 model DebateParticipant {
@@ -310,6 +328,7 @@ model FactCheckResult {
   verdict      FactCheckVerdict
   confidence   Float?
   explanation  String
+  uncertaintyNote String? @map("uncertainty_note")
   reviewStatus String           @default("PENDING")
   checkedAt    DateTime         @default(now()) @db.Timestamptz(6)
 

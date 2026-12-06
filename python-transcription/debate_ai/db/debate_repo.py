@@ -129,6 +129,7 @@ def save_fact_check_results(
                     else None
                 )
                 explanation = item.get("explanation") or ""
+                uncertainty_note = item.get("uncertaintyNote") or item.get("uncertainty_note")
                 model_name = item.get("modelName") or default_model
 
                 cur.execute(
@@ -167,9 +168,10 @@ def save_fact_check_results(
                         verdict,
                         confidence,
                         explanation,
+                        uncertainty_note,
                         "checkedAt"
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, NOW());
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW());
                     """,
                     (
                         result_id,
@@ -178,6 +180,7 @@ def save_fact_check_results(
                         verdict,
                         confidence,
                         explanation,
+                        uncertainty_note,
                     ),
                 )
 

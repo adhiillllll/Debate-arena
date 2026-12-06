@@ -1,895 +1,201 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState, use } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ControlBar,
-  DisconnectButton,
-  LiveKitRoom,
-  RoomAudioRenderer,
-} from "@livekit/components-react";
-import "@livekit/components-styles";
-import DashboardSidebar from "@/components/dashboard-sidebar";
-import {
-  LiveFactCheckItem,
-  LiveFactCheckPanel,
-  LiveTranscriptItem,
-  LiveTranscriptPanel,
-  RoomParticipantSummary,
-} from "@/components/live-debate-panels";
+import { LiveKitRoom, RoomAudioRenderer, useRoomContext, useParticipants, useSpeakingParticipants, useLocalParticipant } from "@livekit/components-react";
+import { RoomEvent } from "livekit-client";
+import { LiveTranscriptPanel, LiveFactCheckPanel, type LiveTranscriptItem, type LiveFactCheckItem, type RoomParticipantSummary } from "@/components/live-debate-panels";
+import "./room.css";
 
-type LiveDebateInfo = {
-  id: string;
-  title: string;
-  topic: string;
-  description: string | null;
-  category: string | null;
-  durationMinutes: number;
-  maxDebaters: number;
-  status: string;
-  visibility: string;
-  coreSummary: string | null;
+type Role = RoomParticipantSummary["role"];
+type Connection = { token: string; serverUrl: string; participant: { id: string; displayName: string; role: Role; canPublish: boolean } };
+type Round = { id: string; roundNumber: number; title: string; durationSeconds: number; startedAt: string | null; endedAt: string | null };
+type DebateComment = { id: string; displayName: string; content: string; stance: string | null; createdAt: string };
+type Snapshot = {
+  debate: { title: string; topic: string; coreSummary: string | null; description: string | null; category: string | null; status: string; durationMinutes: number; maxDebaters: number; audienceCommentsEnabled: boolean };
+  rounds: Round[]; participants: RoomParticipantSummary[]; transcripts: LiveTranscriptItem[]; factChecks: LiveFactCheckItem[];
+  sources: { title: string; url: string }[];
+  comments: DebateComment[];
 };
-
-type DebateRoundItem = {
-  id: string;
-  roundNumber: number;
-  title: string;
-  durationSeconds: number;
-  startedAt: string | null;
-  endedAt: string | null;
-};
-
-type TokenConnection = {
-  serverUrl: string;
-  token: string;
-  participant: {
-    id: string;
-    role: "MODERATOR" | "DEBATER" | "AUDIENCE";
-    displayName: string;
-    canPublish: boolean;
-  };
-};
-
-type VoteTallyItem = {
-  participantId: string;
-  userId: string;
-  displayName: string;
-  votes: number;
-};
-
-function formatClock(totalSeconds: number): string {
-  const abs = Math.abs(Math.floor(totalSeconds));
-  const mins = Math.floor(abs / 60);
-  const secs = abs % 60;
-  const formatted = `${String(mins).padStart(2, "0")}:${String(secs).padStart(
-    2,
-    "0"
-  )}`;
-  return totalSeconds < 0 ? `-${formatted}` : formatted;
+type Votes = { tally: { participantId: string; displayName: string; votes: number }[]; totalVotes: number; myVoteParticipantId: string | null };
+type Peer = { id: string; name: string; accepted: boolean };
+async function request<T>(url: string, method = "GET", body?: object): Promise<T> {
+  const res = await fetch(url, { method, cache: "no-store", headers: body ? { "Content-Type": "application/json" } : undefined, body: body && JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Room request failed.");
+  return data;
+}
+function message(e: unknown) { return e instanceof Error ? e.message : "Room request failed."; }
+function clock(seconds: number) {
+  const value = Math.max(0, Math.ceil(seconds));
+  return [Math.floor(value / 60), value % 60].map(n => String(n).padStart(2, "0")).join(":");
 }
 
-function LiveDebateRoomContent({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id: debateId } = use(params);
-  const router = useRouter();
-  const initializedRef = useRef(false);
-
-  const [debate, setDebate] = useState<LiveDebateInfo | null>(null);
-  const [rounds, setRounds] = useState<DebateRoundItem[]>([]);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [participants, setParticipants] = useState<RoomParticipantSummary[]>(
-    []
-  );
-  const [initialTranscripts, setInitialTranscripts] = useState<
-    LiveTranscriptItem[]
-  >([]);
-  const [initialFactChecks, setInitialFactChecks] = useState<
-    LiveFactCheckItem[]
-  >([]);
-  const [connection, setConnection] = useState<TokenConnection | null>(null);
-  const [voteTally, setVoteTally] = useState<VoteTallyItem[]>([]);
-  const [totalVotes, setTotalVotes] = useState(0);
-  const [myVoteParticipantId, setMyVoteParticipantId] = useState<string | null>(
-    null
-  );
-  const [loading, setLoading] = useState(true);
-  const [updatingStatus, setUpdatingStatus] = useState(false);
-  const [updatingRound, setUpdatingRound] = useState(false);
-  const [updatingParticipantId, setUpdatingParticipantId] = useState<
-    string | null
-  >(null);
-  const [submittingVoteId, setSubmittingVoteId] = useState<string | null>(null);
-  const [copiedInvite, setCopiedInvite] = useState(false);
+export default function Page({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  return <RoomEntry key={id} id={id} />;
+}
+function RoomEntry({ id }: { id: string }) {
+  const [entry, setEntry] = useState<{ connection: Connection; initial: Snapshot }>();
   const [error, setError] = useState("");
-
-  const handleDisconnected = useCallback(() => {
-    setConnection(null);
-    router.replace(`/debates/${debateId}/precheck`);
-  }, [debateId, router]);
-
+  const connect = useCallback(async () => {
+    const connection = await request<Connection>("/api/livekit-token", "POST", { debateId: id });
+    const initial = await request<Snapshot>(`/api/debates/${id}/live`);
+    return { connection, initial };
+  }, [id]);
+  const initialRequest = useRef<ReturnType<typeof connect> | null>(null);
   useEffect(() => {
-    const interval = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
-
-  async function refreshVotes() {
-    try {
-      const voteRes = await fetch(`/api/debates/${debateId}/vote`);
-      const voteData = await voteRes.json();
-      if (voteRes.ok) {
-        setVoteTally(voteData.tally ?? []);
-        setTotalVotes(voteData.totalVotes ?? 0);
-        setMyVoteParticipantId(voteData.myVoteParticipantId ?? null);
-      }
-    } catch {
-      // Non-fatal background vote tally refresh
-    }
-  }
-
-  async function refreshRoomRoster() {
-    try {
-      const [roomRes, voteRes] = await Promise.all([
-        fetch(`/api/debates/${debateId}/live`),
-        fetch(`/api/debates/${debateId}/vote`),
-      ]);
-      const roomData = await roomRes.json();
-      if (roomRes.ok) {
-        setDebate(roomData.debate);
-        setRounds(roomData.rounds ?? []);
-        setParticipants(roomData.participants ?? []);
-      }
-      const voteData = await voteRes.json();
-      if (voteRes.ok) {
-        setVoteTally(voteData.tally ?? []);
-        setTotalVotes(voteData.totalVotes ?? 0);
-        setMyVoteParticipantId(voteData.myVoteParticipantId ?? null);
-      }
-    } catch {
-      // Non-fatal background roster refresh
-    }
-  }
-
-  useEffect(() => {
-    if (initializedRef.current) return;
-    initializedRef.current = true;
-
-    async function initRoom() {
-      setLoading(true);
-      setError("");
-      try {
-        const tokenRes = await fetch("/api/livekit-token", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ debateId }),
-        });
-        const tokenData = await tokenRes.json();
-
-        if (!tokenRes.ok) {
-          throw new Error(tokenData.error ?? "Unable to authorize room access.");
-        }
-
-        const [roomRes, voteRes] = await Promise.all([
-          fetch(`/api/debates/${debateId}/live`),
-          fetch(`/api/debates/${debateId}/vote`),
-        ]);
-        const roomData = await roomRes.json();
-
-        if (!roomRes.ok) {
-          throw new Error(roomData.error ?? "Unable to load debate room.");
-        }
-
-        const voteData = await voteRes.json().catch(() => ({}));
-
-        setConnection({
-          serverUrl: tokenData.serverUrl,
-          token: tokenData.token,
-          participant: tokenData.participant,
-        });
-        setDebate(roomData.debate);
-        setRounds(roomData.rounds ?? []);
-        setParticipants(roomData.participants ?? []);
-        setInitialTranscripts(roomData.transcripts ?? []);
-        setInitialFactChecks(roomData.factChecks ?? []);
-
-        if (voteRes.ok) {
-          setVoteTally(voteData.tally ?? []);
-          setTotalVotes(voteData.totalVotes ?? 0);
-          setMyVoteParticipantId(voteData.myVoteParticipantId ?? null);
-        }
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to enter live room."
-        );
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    void initRoom();
-  }, [debateId]);
-
-  async function handleCopyInviteLink() {
-    const inviteUrl = `${window.location.origin}/debates/${debateId}/precheck`;
-    try {
-      await navigator.clipboard.writeText(inviteUrl);
-      setCopiedInvite(true);
-      setTimeout(() => setCopiedInvite(false), 2500);
-    } catch {
-      setError(`Share this link with debaters: ${inviteUrl}`);
-    }
-  }
-
-  async function handleUpdateStatus(nextStatus: "LIVE" | "ENDED") {
-    setUpdatingStatus(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/debates/${debateId}/live`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Could not update debate status.");
-      }
-      setDebate((prev) =>
-        prev ? { ...prev, status: data.debate.status } : prev
-      );
-      if (Array.isArray(data.rounds)) {
-        setRounds(data.rounds);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Status update failed.");
-    } finally {
-      setUpdatingStatus(false);
-    }
-  }
-
-  async function handleRoundAction(
-    action: "init_rounds" | "next_round" | "start_round" | "reset_round_timer",
-    roundId?: string
-  ) {
-    setUpdatingRound(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/debates/${debateId}/live`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, roundId }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Could not update debate round.");
-      }
-      if (Array.isArray(data.rounds)) {
-        setRounds(data.rounds);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Round update failed.");
-    } finally {
-      setUpdatingRound(false);
-    }
-  }
-
-  async function handleRoleChange(
-    targetParticipantId: string,
-    nextRole: "DEBATER" | "AUDIENCE"
-  ) {
-    setUpdatingParticipantId(targetParticipantId);
-    setError("");
-    try {
-      const response = await fetch(`/api/debates/${debateId}/live`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          participantId: targetParticipantId,
-          role: nextRole,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Could not update participant role.");
-      }
-      await refreshRoomRoster();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Role update failed.");
-    } finally {
-      setUpdatingParticipantId(null);
-    }
-  }
-
-  async function handleCastVote(targetParticipantId: string) {
-    setSubmittingVoteId(targetParticipantId);
-    setError("");
-    try {
-      const response = await fetch(`/api/debates/${debateId}/vote`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ participantId: targetParticipantId }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Could not record your vote.");
-      }
-      setVoteTally(data.tally ?? []);
-      setTotalVotes(data.totalVotes ?? 0);
-      setMyVoteParticipantId(data.myVoteParticipantId ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Vote submission failed.");
-    } finally {
-      setSubmittingVoteId(null);
-    }
-  }
-
-  const canModerate = connection?.participant.role === "MODERATOR";
-  const canSpeak = connection?.participant.canPublish ?? false;
-  const debaterCount = participants.filter((p) => p.role === "DEBATER").length;
-
-  const activeRound =
-    rounds.find((r) => r.startedAt !== null && r.endedAt === null) ?? null;
-
-  let remainingSeconds: number | null = null;
-  if (activeRound?.startedAt) {
-    const elapsedSec = Math.floor(
-      (nowMs - new Date(activeRound.startedAt).getTime()) / 1000
-    );
-    remainingSeconds = activeRound.durationSeconds - elapsedSec;
-  }
-
-  return (
-    <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC]">
-      <DashboardSidebar />
-
-      <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-5xl">
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-            <Link
-              href={`/debates/${debateId}/precheck`}
-              className="text-sm font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-            >
-              ← Back to Topic Brief & Precheck
-            </Link>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleCopyInviteLink()}
-                className="rounded-xl border border-[#D9AD60] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#192F50] hover:bg-[#F3EBDD] dark:bg-[#20334E] dark:text-[#F8F5EC]"
-              >
-                {copiedInvite
-                  ? "Invite Link Copied!"
-                  : "Copy Debater Invite Link"}
-              </button>
-
-              <Link
-                href={`/debates/${debateId}/report`}
-                className="rounded-xl border border-[#192F50] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#192F50] hover:bg-slate-100 dark:border-[#52637C] dark:bg-[#20334E] dark:text-[#F8F5EC]"
-              >
-                Post-Debate Report →
-              </Link>
-
-              {connection && (
-                <span className="rounded-full bg-[#192F50] px-3 py-1 text-xs font-semibold text-white">
-                  Joined as {connection.participant.displayName} (
-                  {connection.participant.role})
-                </span>
-              )}
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="rounded-2xl border border-[#E5DFD2] bg-white p-8 text-sm text-slate-500 dark:border-[#3B4C63] dark:bg-[#20334E]">
-              Connecting to live debate arena...
-            </div>
-          ) : !connection ? (
-            <div className="rounded-2xl border border-[#E5DFD2] bg-white p-6 text-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
-              {error ? (
-                <p role="alert" className="text-red-700 dark:text-red-300">
-                  {error}
-                </p>
-              ) : (
-                <p role="status">You are disconnected from the live room.</p>
-              )}
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="mt-3 rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30]"
-              >
-                Rejoin Room
-              </button>
-            </div>
-          ) : (
-            <>
-              {error && (
-                <div
-                  role="alert"
-                  className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-700"
-                >
-                  {error}
-                </div>
-              )}
-
-              {debate && (
-                <header className="mb-6 rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${
-                          debate.status === "LIVE"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : debate.status === "ENDED"
-                            ? "bg-slate-200 text-slate-700"
-                            : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {debate.status}
-                      </span>
-                      <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                        {debate.category ?? "General"} ·{" "}
-                        {debate.durationMinutes} min · Debaters: {debaterCount}/
-                        {debate.maxDebaters}
-                      </span>
-                    </div>
-
-                    {canModerate && (
-                      <div className="flex items-center gap-2">
-                        {debate.status !== "LIVE" &&
-                          debate.status !== "ENDED" && (
-                            <button
-                              type="button"
-                              onClick={() => void handleUpdateStatus("LIVE")}
-                              disabled={updatingStatus}
-                              className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                            >
-                              {updatingStatus
-                                ? "Starting..."
-                                : "Start Live Debate"}
-                            </button>
-                          )}
-                        {debate.status === "LIVE" && (
-                          <button
-                            type="button"
-                            onClick={() => void handleUpdateStatus("ENDED")}
-                            disabled={updatingStatus}
-                            className="rounded-xl bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
-                          >
-                            {updatingStatus ? "Ending..." : "End Debate"}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <h1 className="mt-3 text-2xl font-bold">{debate.title}</h1>
-
-                  {debate.coreSummary ? (
-                    <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                      {debate.coreSummary}
-                    </p>
-                  ) : (
-                    debate.description && (
-                      <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                        {debate.description}
-                      </p>
-                    )
-                  )}
-
-                  {debate.status === "ENDED" && (
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D9AD60] bg-[#F8F5EC] p-4 dark:bg-[#172940]">
-                      <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                        This debate session has ended. Review the synthesized
-                        evidence audit, argument breakdown, and poll results.
-                      </p>
-                      <Link
-                        href={`/debates/${debateId}/report`}
-                        className="rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30]"
-                      >
-                        Open Analytical Report →
-                      </Link>
-                    </div>
-                  )}
-
-                  {/* Debate Rounds & Moderator Timer Controls */}
-                  <div className="mt-4 border-t border-slate-100 pt-4 dark:border-[#3B4C63]">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                          Debate Rounds & Live Timer
-                        </span>
-                        {activeRound && remainingSeconds !== null ? (
-                          <p className="mt-1 text-sm font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                            Round {activeRound.roundNumber}:{" "}
-                            {activeRound.title} ·{" "}
-                            <span
-                              className={
-                                remainingSeconds < 0
-                                  ? "text-red-600 dark:text-red-400"
-                                  : remainingSeconds <= 30
-                                  ? "text-amber-600 dark:text-amber-400"
-                                  : "text-emerald-700 dark:text-emerald-400"
-                              }
-                            >
-                              {remainingSeconds < 0
-                                ? `${formatClock(Math.abs(remainingSeconds))} Overtime`
-                                : `${formatClock(remainingSeconds)} remaining`}
-                            </span>
-                          </p>
-                        ) : (
-                          <p className="mt-1 text-xs text-slate-500">
-                            {rounds.length === 0
-                              ? "Standard 4-round structure ready to initialize."
-                              : rounds.every((r) => r.endedAt !== null)
-                              ? "All scheduled rounds completed."
-                              : "Waiting for moderator to start the next round."}
-                          </p>
-                        )}
-                      </div>
-
-                      {canModerate && debate.status !== "ENDED" && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {rounds.length === 0 ? (
-                            <button
-                              type="button"
-                              disabled={updatingRound}
-                              onClick={() =>
-                                void handleRoundAction("init_rounds")
-                              }
-                              className="rounded-xl border border-[#192F50] px-3 py-1.5 text-xs font-semibold text-[#192F50] hover:bg-slate-100 disabled:opacity-50 dark:border-[#D9AD60] dark:text-[#D9AD60]"
-                            >
-                              {updatingRound
-                                ? "Setting up..."
-                                : "Initialize 4-Round Format"}
-                            </button>
-                          ) : (
-                            <>
-                              {activeRound && (
-                                <button
-                                  type="button"
-                                  disabled={updatingRound}
-                                  onClick={() =>
-                                    void handleRoundAction("reset_round_timer")
-                                  }
-                                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-[#52637C]"
-                                >
-                                  Restart Timer
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={updatingRound}
-                                onClick={() =>
-                                  void handleRoundAction("next_round")
-                                }
-                                className="rounded-xl bg-[#192F50] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#304765] disabled:opacity-50 dark:bg-[#D9AD60] dark:text-[#101D30]"
-                              >
-                                {updatingRound
-                                  ? "Updating..."
-                                  : activeRound
-                                  ? "Next Round →"
-                                  : "Start Round 1 →"}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {rounds.length > 0 && (
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                        {rounds.map((r) => {
-                          const isCurrent =
-                            r.startedAt !== null && r.endedAt === null;
-                          const isDone = r.endedAt !== null;
-
-                          return (
-                            <div
-                              key={r.id}
-                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                                isCurrent
-                                  ? "border-[#B58A42] bg-[#F8F5EC] font-semibold dark:border-[#D9AD60] dark:bg-[#172940]"
-                                  : isDone
-                                  ? "border-slate-200 bg-slate-50 opacity-70 dark:border-[#3B4C63] dark:bg-[#172940]"
-                                  : "border-slate-200 bg-[#FAFAF8] dark:border-[#3B4C63] dark:bg-[#172940]"
-                              }`}
-                            >
-                              <div className="min-w-0">
-                                <p className="truncate font-semibold">
-                                  {r.roundNumber}. {r.title}
-                                </p>
-                                <p className="text-[11px] text-slate-500">
-                                  {Math.round(r.durationSeconds / 60)} min ·{" "}
-                                  {isCurrent
-                                    ? "Active"
-                                    : isDone
-                                    ? "Completed"
-                                    : "Queued"}
-                                </p>
-                              </div>
-
-                              {canModerate &&
-                                debate.status !== "ENDED" &&
-                                !isCurrent && (
-                                  <button
-                                    type="button"
-                                    disabled={updatingRound}
-                                    onClick={() =>
-                                      void handleRoundAction(
-                                        "start_round",
-                                        r.id
-                                      )
-                                    }
-                                    className="shrink-0 rounded border border-slate-300 px-2 py-0.5 text-[11px] font-medium hover:bg-white disabled:opacity-50 dark:border-[#52637C]"
-                                  >
-                                    Start
-                                  </button>
-                                )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Participant Roster & Role Controls */}
-                  <div className="mt-4 border-t border-slate-100 pt-4 dark:border-[#3B4C63]">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Participants ({participants.length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void refreshRoomRoster()}
-                        className="text-xs font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-                      >
-                        Refresh Roster
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      {participants.map((p) => (
-                        <div
-                          key={p.id}
-                          className="flex items-center gap-2 rounded-lg border border-slate-200 bg-[#FAFAF8] px-3 py-1.5 text-xs dark:border-[#3B4C63] dark:bg-[#172940]"
-                        >
-                          <span className="font-semibold">{p.displayName}</span>
-                          <span className="rounded bg-[#F3EBDD] px-1.5 py-0.5 text-[10px] font-bold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                            {p.role}
-                          </span>
-
-                          {canModerate && p.role !== "MODERATOR" && (
-                            <button
-                              type="button"
-                              disabled={updatingParticipantId === p.id}
-                              onClick={() =>
-                                void handleRoleChange(
-                                  p.id,
-                                  p.role === "DEBATER" ? "AUDIENCE" : "DEBATER"
-                                )
-                              }
-                              className="ml-1 rounded border border-slate-300 px-2 py-0.5 text-[11px] font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-[#52637C]"
-                            >
-                              {p.role === "DEBATER"
-                                ? "Set Audience"
-                                : "Make Debater"}
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </header>
-              )}
-
-              {connection && (
-                <LiveKitRoom
-                  serverUrl={connection.serverUrl}
-                  token={connection.token}
-                  connect={true}
-                  audio={canSpeak}
-                  video={false}
-                  onDisconnected={handleDisconnected}
-                >
-                  <div
-                    data-lk-theme="default"
-                    className="rounded-2xl border border-[#E5DFD2] bg-white p-6 text-slate-900 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E] dark:text-[#F8F5EC]"
-                  >
-                    <RoomAudioRenderer />
-
-                    {canSpeak ? (
-                      <div className="mb-4 rounded-xl bg-[#F8F5EC] p-4 dark:bg-[#172940]">
-                        <p className="mb-3 text-xs font-medium text-slate-600 dark:text-slate-300">
-                          Microphone active ({connection.participant.role}).
-                          Spoken Malayalam and English utterances are
-                          transcribed, fact-checked, and persisted to the
-                          debate record automatically.
-                        </p>
-                        <ControlBar
-                          controls={{
-                            microphone: true,
-                            camera: false,
-                            screenShare: false,
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 dark:border-[#3B4C63] dark:bg-[#172940] dark:text-slate-300">
-                        <span>
-                          You are connected in{" "}
-                          <strong>Listen-Only Audience Mode</strong>. Complete
-                          precheck or ask the moderator to assign you a Debater
-                          slot to speak.
-                        </span>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => window.location.reload()}
-                            className="rounded-lg border border-slate-300 bg-white px-3 py-1 font-semibold text-slate-800 hover:bg-slate-100"
-                          >
-                            Reload Permissions
-                          </button>
-                          <DisconnectButton>Leave</DisconnectButton>
-                        </div>
-                      </div>
-                    )}
-
-                    <LiveTranscriptPanel
-                      initialTranscripts={initialTranscripts}
-                      participants={participants}
-                    />
-
-                    <LiveFactCheckPanel
-                      debateId={debateId}
-                      initialItems={initialFactChecks}
-                      canModerate={canModerate}
-                    />
-
-                    {/* Live Audience Voting Panel */}
-                    <section className="mt-8 border-t border-slate-200 pt-6 dark:border-[#3B4C63]">
-                      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h3 className="text-lg font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                            Audience Poll & Live Voting
-                          </h3>
-                          <p className="text-xs text-slate-500">
-                            One verified vote per account. Vote for the debater
-                            who presented the strongest evidence-backed case.
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-3">
-                          <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                            {totalVotes} {totalVotes === 1 ? "vote" : "votes"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void refreshVotes()}
-                            className="text-xs font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-                          >
-                            Refresh Tally
-                          </button>
-                        </div>
-                      </div>
-
-                      {voteTally.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-500 dark:border-[#3B4C63] dark:bg-[#172940]">
-                          Waiting for debaters to be assigned before opening the
-                          audience poll...
-                        </div>
-                      ) : (
-                        <div className="grid gap-4 md:grid-cols-2">
-                          {voteTally.map((candidate) => {
-                            const pct =
-                              totalVotes > 0
-                                ? Math.round(
-                                    (candidate.votes / totalVotes) * 100
-                                  )
-                                : 0;
-                            const isMyVote =
-                              myVoteParticipantId === candidate.participantId;
-                            const isSelf =
-                              connection.participant.id ===
-                              candidate.participantId;
-                            const isSubmitting =
-                              submittingVoteId === candidate.participantId;
-
-                            return (
-                              <div
-                                key={candidate.participantId}
-                                className={`rounded-xl border p-4 transition ${
-                                  isMyVote
-                                    ? "border-[#B58A42] bg-[#F8F5EC] dark:border-[#D9AD60] dark:bg-[#172940]"
-                                    : "border-slate-200 bg-white dark:border-[#3B4C63] dark:bg-[#172940]"
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div>
-                                    <p className="font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                                      {candidate.displayName}
-                                    </p>
-                                    <p className="text-xs text-slate-500">
-                                      {candidate.votes}{" "}
-                                      {candidate.votes === 1 ? "vote" : "votes"}{" "}
-                                      ({pct}%)
-                                    </p>
-                                  </div>
-
-                                  {isSelf ? (
-                                    <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-500 dark:bg-[#20334E]">
-                                      Your Slot
-                                    </span>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        isSubmitting ||
-                                        debate?.status === "CANCELLED"
-                                      }
-                                      onClick={() =>
-                                        void handleCastVote(
-                                          candidate.participantId
-                                        )
-                                      }
-                                      className={`rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${
-                                        isMyVote
-                                          ? "bg-emerald-700 text-white"
-                                          : "bg-[#192F50] text-white hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30]"
-                                      }`}
-                                    >
-                                      {isSubmitting
-                                        ? "Saving..."
-                                        : isMyVote
-                                        ? "Voted ✓"
-                                        : myVoteParticipantId
-                                        ? "Switch Vote"
-                                        : "Cast Vote"}
-                                    </button>
-                                  )}
-                                </div>
-
-                                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                                  <div
-                                    className="h-full bg-[#B58A42] transition-all duration-300 dark:bg-[#D9AD60]"
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </section>
-                  </div>
-                </LiveKitRoom>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    </main>
-  );
+    let active = true;
+    initialRequest.current ??= connect();
+    initialRequest.current.then(value => { if (active) setEntry(value); }).catch(e => { if (active) setError(message(e)); });
+    return () => { active = false; };
+  }, [connect]);
+  const renew = useCallback(async () => setEntry(await connect()), [connect]);
+  return <main className="arena-room">{entry ? <LiveKitRoom key={entry.connection.token} token={entry.connection.token} serverUrl={entry.connection.serverUrl}
+    audio={entry.connection.participant.canPublish} video={false} onError={e => setError(message(e))}>
+    <Workspace id={id} {...entry} renew={renew} />
+  </LiveKitRoom> : <p>Connecting to debate room…</p>}{error && <p role="alert">{error}</p>}</main>;
 }
 
-export default function LiveDebateRoomPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  return (
-    <Suspense
-      fallback={
-        <main className="flex min-h-screen items-center justify-center bg-[#F8F5EC] text-[#192F50] dark:bg-[#101D30] dark:text-[#F8F5EC]">
-          Connecting to live debate arena...
-        </main>
-      }
-    >
-      <LiveDebateRoomContent params={params} />
-    </Suspense>
-  );
+function Workspace({ id, connection, initial, renew }: { id: string; connection: Connection; initial: Snapshot; renew: () => Promise<void> }) {
+  const room = useRoomContext(), router = useRouter();
+  const connected = useParticipants(), speakers = useSpeakingParticipants();
+  const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
+  const [snapshot, setSnapshot] = useState(initial);
+  const [votes, setVotes] = useState<Votes>({ tally: [], totalVotes: 0, myVoteParticipantId: null });
+  const [now, setNow] = useState(Date.now);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sound, setSound] = useState(true);
+  const [brief, setBrief] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const base = `/api/debates/${id}`;
+  const me = connection.participant;
+  const mod = me.role === "MODERATOR", audience = me.role === "AUDIENCE";
+  const { debate, rounds } = snapshot;
+  const commentsOn = debate.audienceCommentsEnabled;
+  const present = snapshot.participants.filter(p => connected.some(c => c.identity === p.id));
+  const debaters = present.filter(p => p.role === "DEBATER");
+  const round = rounds.find(r => r.startedAt && !r.endedAt);
+  const remaining = round?.startedAt ? round.durationSeconds - (now - Date.parse(round.startedAt)) / 1000 : 0;
+  const generation = useRef(0);
+  const sync = useCallback(async () => {
+    const seq = ++generation.current;
+    try {
+      const [state, tally] = await Promise.all([request<Snapshot>(base + "/live?sync=1"), request<Votes>(base + "/vote")]);
+      if (seq !== generation.current) return;
+      if (state.participants.find(p => p.id === me.id)?.role !== me.role) { await renew(); return; }
+      setSnapshot(state); setVotes(tally);
+    } catch (e) { if (seq === generation.current) setError(message(e)); }
+  }, [base, me, renew]);
+  useEffect(() => {
+    const invalidate = () => { generation.current += 1; };
+    let pending: ReturnType<typeof setTimeout>;
+    const schedule = () => { clearTimeout(pending); pending = setTimeout(() => void sync(), 200); };
+    const events = [RoomEvent.Connected, RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.Reconnected, RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.ParticipantPermissionsChanged] as const;
+    for (const event of events) room.on(event, schedule);
+    schedule();
+    const poll = setInterval(schedule, 10000), timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => { invalidate(); clearInterval(timer); clearInterval(poll); clearTimeout(pending); for (const event of events) room.off(event, schedule); };
+  }, [room, sync]);
+  async function action(body: object, voting = false) {
+    setBusy(true); setError("");
+    try { await request(base + (voting ? "/vote" : "/live"), voting ? "POST" : "PATCH", body); await sync(); }
+    catch (e) { setError(message(e)); } finally { setBusy(false); }
+  }
+  async function postComment() {
+    const content = draft.trim();
+    if (!content || !commentsOn || postingComment) return;
+    setPostingComment(true);
+    setError("");
+    try {
+      await request(base + "/comments", "POST", { content });
+      setDraft("");
+      await sync();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setPostingComment(false);
+    }
+  }
+  async function leave() { await room.disconnect(); router.replace(audience ? "/debates/discover" : "/debates"); }
+  const progress = <progress max={round?.durationSeconds || 1} value={round ? Math.min(round.durationSeconds, Math.max(0, round.durationSeconds - remaining)) : 0} />;
+  const stages = <ol className="stages">{rounds.map(r => <li key={r.id} aria-current={round?.id === r.id ? "step" : undefined}>
+    {mod ? <button disabled={busy || debate.status === "ENDED"} onClick={() => action({ action: "start_round", roundId: r.id })}>{r.roundNumber}. {r.title}</button> : <>{r.roundNumber}. {r.title} <time>{clock(r.durationSeconds)}</time></>}</li>)}</ol>;
+  const transcript = <LiveTranscriptPanel initialTranscripts={initial.transcripts} participants={debaters} timeline={!mod} audience={audience} />;
+  const poll = <section className="glass"><header><h2>{audience ? "Audience Poll · Cast Your Vote" : "Audience Pulse & Live Poll"}</h2><small>{votes.totalVotes} votes</small></header>
+    {votes.tally.length === 0 && <p>Waiting for debaters.</p>}{votes.tally.map(c => {
+      const pct = votes.totalVotes ? Math.round(100 * c.votes / votes.totalVotes) : 0;
+      return <article key={c.participantId}><header><strong>{c.displayName}{!present.some(p => p.id === c.participantId) && " · Offline"}</strong><small>{pct}% · {c.votes} votes</small></header><progress max={100} value={pct} />
+        {audience && <button className="cream" disabled={busy || votes.myVoteParticipantId === c.participantId} onClick={() => action({ participantId: c.participantId }, true)}>{votes.myVoteParticipantId === c.participantId ? "Vote recorded" : "Cast Vote"}</button>}</article>;
+    })}</section>;
+  const discussion = <section className="glass"><header><h2>{audience ? "Live Audience Comments" : "Audience Comments & Pulse"}</h2>{mod && <button disabled={busy} aria-pressed={commentsOn} onClick={() => action({ action: "set_audience_comments", enabled: !commentsOn })}>Comments: {commentsOn ? "ON" : "OFF"}</button>}</header>
+    {snapshot.comments.map(comment => <article key={comment.id}>
+      <strong>{comment.displayName}</strong> {comment.stance && <small>{comment.stance}</small>}
+      <time dateTime={comment.createdAt}>{new Date(comment.createdAt).toLocaleTimeString()}</time>
+      <p>{comment.content}</p>
+    </article>)}
+    {!commentsOn && <p>The moderator has paused comments.</p>}
+    {commentsOn && snapshot.comments.length === 0 && <p>No comments yet.</p>}
+    {audience && <form onSubmit={e => { e.preventDefault(); void postComment(); }}>
+      <input ref={input} aria-label="Audience comment" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Write a comment" maxLength={1000} disabled={!commentsOn || postingComment} /><button disabled={!commentsOn || postingComment || !draft.trim()}>{postingComment ? "Posting…" : "Comment"}</button></form>}</section>;
+  return <div className={"room-shell " + me.role.toLowerCase()}>
+    <RoomAudioRenderer muted={!sound} />
+    <header className="glass command">{audience && <button onClick={leave}>← Back to Discover</button>}<small className="status">{debate.status}</small>
+      {audience ? <span>Listen-Only Audio</span> : <strong>{mod ? [debate.category, debate.durationMinutes + " min", "Debaters " + debaters.length + "/" + debate.maxDebaters].filter(Boolean).join(" · ") : debate.title}</strong>}
+      {mod && <Invite id={id} />}<span>{me.displayName} · {me.role}</span>
+      {(mod || audience) && <Link href={`/debates/${id}/report`}>Post-Debate Report →</Link>}
+      {audience && <button onClick={leave}>Leave Room</button>}
+      {mod && debate.status !== "ENDED" && <button className="danger" disabled={busy} onClick={() => action({ status: debate.status === "LIVE" ? "ENDED" : "LIVE" })}>{debate.status === "LIVE" ? "End Debate" : "Start Debate"}</button>}</header>
+    {error && <p role="alert">{error}</p>}
+    <div className="workspace"><div className="glass round">
+      {audience && <><h1>{debate.title}</h1><p>{debate.coreSummary || debate.description || debate.topic}</p></>}
+      <header><h2>{round ? "Round " + round.roundNumber + " · " + round.title : "Round timer"}</h2><b className="clock">{round ? clock(remaining) : "––:––"}</b></header>{progress}
+      {mod && <><footer><button disabled={busy || !round} onClick={() => action({ action: "reset_round_timer" })}>Restart Timer</button><button disabled={busy || debate.status === "ENDED"} onClick={() => action({ action: "next_round" })}>Next Round →</button>
+        {present.map(p => <small key={p.id}>{p.displayName} · {p.role} {p.role !== "AUDIENCE" && (connected.find(c => c.identity === p.id)?.isMicrophoneEnabled ? "· Mic on" : "· Muted")} {p.role !== "MODERATOR" && <button disabled={busy} onClick={() => action({ participantId: p.id, role: p.role === "DEBATER" ? "AUDIENCE" : "DEBATER" })}>{p.role === "DEBATER" ? "Set Audience" : "Make Debater"}</button>}</small>)}</footer>{stages}</>}
+    </div>
+    {me.role === "DEBATER" && <section className="speaker-cards">{debaters.map((p,i) => {
+      const speaking = speakers.some(s => s.identity === p.id);
+      return <article key={p.id} className={speaking ? "speaking" : ""}><small>Debater {i + 1}</small><b className="avatar">{p.displayName.slice(0,1)}</b><strong>{p.displayName}</strong><p>{speaking ? "● Speaking" : "Listening"}</p></article>;
+    })}</section>}
+    {transcript}{mod && <LiveFactCheckPanel debateId={id} initialItems={initial.factChecks} canModerate />}
+    <aside>{me.role === "DEBATER" ? <section className="glass"><h2>Debate Progress</h2>{stages}</section> : poll}{discussion}</aside></div>
+    {brief && <section className="glass brief" role="dialog" aria-label="Topic brief and sources"><header><h2>{debate.title}</h2><button onClick={() => setBrief(false)}>Close</button></header><p>{debate.coreSummary || debate.description || debate.topic}</p>
+      {initial.sources.map(source => /^https?:\/\//i.test(source.url) && <a className="source" key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.title}</a>)}</section>}
+    <nav className="dock" aria-label="Room controls">{audience ? <><button onClick={async () => { try { if (!sound) await room.startAudio(); setSound(!sound); } catch(e) { setError(message(e)); } }}>Sound {sound ? "On" : "Off"}</button><button onClick={() => input.current?.focus()}>Comment</button></> :
+      <><button onClick={() => localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled).catch(e => setError(message(e)))}>Mic {isMicrophoneEnabled ? "On" : "Off"}</button><button onClick={() => setBrief(!brief)}>{mod ? "Topic Brief & Sources" : "Topic Brief"}</button></>}
+      <button className="danger" onClick={leave}>Leave</button></nav></div>;
+}
+
+function Invite({ id }: { id: string }) {
+  const [open, setOpen] = useState(false), [peers, setPeers] = useState<Peer[]>([]), [feedback, setFeedback] = useState("");
+  const [inviting, setInviting] = useState(false);
+  async function toggle() {
+    setOpen(!open); if (open) return;
+    try { const data = await request<{ peers: Peer[] }>("/api/friends?accepted=true"); setPeers(data.peers.filter(p => p.accepted)); }
+    catch(e) { setFeedback(message(e)); }
+  }
+  async function invite(targetUserId: string, role: Role) {
+    if (inviting) return;
+    setInviting(true);
+    setFeedback("");
+    try {
+      await request("/api/invitations", "POST", { debateId: id, targetUserId, role });
+      setFeedback("Invitation sent.");
+    } catch (e) {
+      setFeedback(message(e));
+    } finally {
+      setInviting(false);
+    }
+  }
+  async function copy(path: string) {
+    try { await navigator.clipboard.writeText(location.origin + "/debates/" + id + "/" + path); setFeedback("Link copied."); } catch(e) { setFeedback(message(e)); }
+  }
+  return <div className="invite"><button className="cream" aria-expanded={open} onClick={toggle}>Invite Peers & Links</button>
+    {open && <section className="glass popover"><h2>Invite Arena Peers</h2>{peers.length === 0 && <p>No accepted peers available.</p>}
+      {peers.map(p => <article key={p.id}><strong>{p.name}</strong><footer><button disabled={inviting} onClick={() => invite(p.id,"DEBATER")}>Invite as Debater</button><button disabled={inviting} onClick={() => invite(p.id,"AUDIENCE")}>Invite as Voter</button></footer></article>)}
+      <button onClick={() => copy("precheck")}>Copy Debater Precheck Link</button><button onClick={() => copy("live")}>Copy Audience Voter Link</button><p role="status">{feedback}</p></section>}</div>;
 }

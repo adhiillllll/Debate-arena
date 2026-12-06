@@ -217,6 +217,22 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      if (participant.role === "DEBATER") {
+        const id = participant.id;
+        participant = await prisma.$transaction(async tx => {
+          await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debate.id}::uuid FOR UPDATE`;
+          const current = await tx.debateParticipant.findUniqueOrThrow({ where: { id } });
+          if (current.role !== "DEBATER") return current;
+          const seats = await tx.debateParticipant.findMany({
+            where: { debateId, role: "DEBATER", status: "APPROVED" },
+            orderBy: [{ joinedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+            take: debate.maxDebaters, select: { id: true },
+          });
+          if (seats.some(seat => seat.id === id)) return current;
+          return tx.debateParticipant.update({ where: { id }, data: { role: "AUDIENCE" } });
+        });
+      }
+
       const displayName =
         profile.displayName ?? profile.username ?? fallbackDisplayName;
 

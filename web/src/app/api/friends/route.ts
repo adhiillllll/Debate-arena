@@ -19,10 +19,11 @@ export async function GET(request: NextRequest) {
     }
 
     const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
+    const acceptedOnly = request.nextUrl.searchParams.get("accepted") === "true";
 
-    // Find all debate IDs the current user has hosted or joined
+    // Arena Peers are users with an approved shared debate.
     const myParticipations = await prisma.debateParticipant.findMany({
-      where: { userId: user.id },
+      where: { userId: user.id, status: "APPROVED" },
       select: { debateId: true },
     });
     const myDebateIds = myParticipations.map((p) => p.debateId);
@@ -31,6 +32,11 @@ export async function GET(request: NextRequest) {
       prisma.user.findMany({
         where: {
           id: { not: user.id },
+          ...(acceptedOnly && {
+            debateParticipations: {
+              some: { status: "APPROVED", debateId: { in: myDebateIds } },
+            },
+          }),
           ...(query
             ? {
                 OR: [
@@ -97,6 +103,7 @@ export async function GET(request: NextRequest) {
         inLiveDebate,
         debates: u.debateParticipations.length,
         sharedDebates: sharedDebatesCount,
+        accepted: sharedDebatesCount > 0,
       };
     });
 

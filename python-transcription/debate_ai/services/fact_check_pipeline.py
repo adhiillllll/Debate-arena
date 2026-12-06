@@ -124,6 +124,7 @@ def process_transcript(
                         "evidence library to verify this claim."
                     ),
                     "sources": [],
+                    "uncertaintyNote": "No relevant sources were available for this claim.",
                 }
             )
             continue
@@ -145,6 +146,7 @@ def process_transcript(
                 "confidence": round(float(verification.confidence), 4),
                 "modelName": active_model,
                 "explanation": verification.explanation,
+                "uncertaintyNote": verification.uncertainty_note,
                 "sources": evidence_matches,
             }
         )

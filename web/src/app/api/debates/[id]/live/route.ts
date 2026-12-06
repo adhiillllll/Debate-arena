@@ -1,3 +1,4 @@
+import { RoomServiceClient } from "livekit-server-sdk";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
@@ -37,7 +38,7 @@ function buildDefaultRounds(debateId: string, durationMinutes: number) {
 }
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -60,9 +61,11 @@ export async function GET(
       );
     }
 
+    const sync = request.nextUrl.searchParams.has("sync");
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
+        debateEvidence: { take: sync ? 0 : undefined, select: { source: { select: { title: true, url: true } } } },
         topicBrief: {
           select: { id: true, coreSummary: true },
         },
@@ -80,11 +83,11 @@ export async function GET(
         transcripts: {
           where: { isFinal: true },
           orderBy: { createdAt: "asc" },
-          take: 200,
+          take: sync ? 0 : 200,
         },
         factualClaims: {
           orderBy: { detectedAt: "desc" },
-          take: 100,
+          take: sync ? 0 : 100,
           include: {
             results: {
               orderBy: { checkedAt: "desc" },
@@ -116,7 +119,7 @@ export async function GET(
       debate.participants.find((p) => p.userId === user.id) ?? null;
 
     if (
-      !myParticipant &&
+      (!myParticipant || myParticipant.status === "REJECTED") &&
       debate.visibility === "PRIVATE" &&
       debate.hostId !== user.id
     ) {
@@ -133,6 +136,19 @@ export async function GET(
       displayName:
         p.user.displayName ?? p.user.username ?? `Participant (${p.role})`,
     }));
+
+    const recentComments = await prisma.debateComment.findMany({
+      where: { debateId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 100,
+      select: {
+        id: true,
+        content: true,
+        stance: true,
+        createdAt: true,
+        user: { select: { displayName: true, username: true } },
+      },
+    });
 
     const participantLookup = new Map(
       participantSummaries.map((p) => [p.id, p])
@@ -183,6 +199,7 @@ export async function GET(
           verdict: latestResult.verdict,
           confidence: latestResult.confidence ?? 0,
           explanation: latestResult.explanation,
+          uncertaintyNote: latestResult.uncertaintyNote,
           timestamp: claim.detectedAt.toISOString(),
           reviewStatus: safeReviewStatus,
           sources: latestResult.evidence.map((ev) => ({
@@ -210,6 +227,7 @@ export async function GET(
         status: debate.status,
         visibility: debate.visibility,
         coreSummary: debate.topicBrief?.coreSummary ?? null,
+        audienceCommentsEnabled: debate.audienceCommentsEnabled,
       },
       rounds: debate.rounds.map((r) => ({
         id: r.id,
@@ -219,7 +237,12 @@ export async function GET(
         startedAt: r.startedAt ? r.startedAt.toISOString() : null,
         endedAt: r.endedAt ? r.endedAt.toISOString() : null,
       })),
+      sources: debate.debateEvidence.map(e => e.source),
       participants: participantSummaries,
+      comments: recentComments.reverse().map(({ user: author, ...comment }) => ({
+        ...comment,
+        displayName: author.displayName ?? author.username ?? "Participant",
+      })),
       transcripts: hydratedTranscripts,
       factChecks: hydratedFactChecks,
     });
@@ -282,6 +305,18 @@ export async function PATCH(
     }
 
     const body = await request.json();
+
+    if (body?.action === "set_audience_comments") {
+      if (typeof body.enabled !== "boolean") {
+        return NextResponse.json({ error: "A boolean enabled value is required." }, { status: 400 });
+      }
+      const settings = await prisma.debate.update({
+        where: { id: debateId },
+        data: { audienceCommentsEnabled: body.enabled },
+        select: { audienceCommentsEnabled: true },
+      });
+      return NextResponse.json(settings);
+    }
 
     // Action 0: Persist moderator review status on a live fact-check card
     if (body.action === "review_fact_check") {
@@ -459,29 +494,38 @@ export async function PATCH(
         );
       }
 
-      if (nextRole === "DEBATER" && target.role !== "DEBATER") {
-        const activeDebaterCount = debate.participants.filter(
-          (p) => p.role === "DEBATER"
-        ).length;
-        if (activeDebaterCount >= debate.maxDebaters) {
-          return NextResponse.json(
-            {
-              error: `Maximum of ${debate.maxDebaters} debaters already assigned.`,
-            },
-            { status: 400 }
-          );
+      const updatedParticipant = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+        if (nextRole === "DEBATER") {
+          const occupied = await tx.debateParticipant.count({
+            where: { debateId, id: { not: targetId }, role: "DEBATER", status: "APPROVED" },
+          });
+          if (occupied >= debate.maxDebaters) return null;
+        }
+        return tx.debateParticipant.update({
+          where: { id: targetId }, data: { role: nextRole, status: "APPROVED" },
+          select: { id: true, role: true },
+        });
+      });
+      if (!updatedParticipant) return NextResponse.json({ error: "All debater slots are filled." }, { status: 409 });
+
+      const url = process.env.LIVEKIT_URL;
+      if (url) {
+        const service = new RoomServiceClient(url.replace(/^ws/, "http"), process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET);
+        try {
+          const present = await service.listParticipants(debateId);
+          const peer = present.find(p => p.identity === targetId);
+          if (peer) {
+            const canPublish = nextRole === "DEBATER";
+            await service.updateParticipant(debateId, targetId, {
+              permission: { canSubscribe: true, canPublish, canPublishData: canPublish },
+              metadata: JSON.stringify({ debateId, participantId: targetId, userId: target.userId, displayName: peer.name, role: nextRole }),
+            });
+          }
+        } catch {
+          return NextResponse.json({ error: "Role saved. LiveKit permission update failed. Retry the role update." }, { status: 502 });
         }
       }
-
-      const updatedParticipant = await prisma.debateParticipant.update({
-        where: { id: targetId },
-        data: {
-          role: nextRole as "DEBATER" | "AUDIENCE",
-          status: "APPROVED",
-        },
-        select: { id: true, role: true },
-      });
-
       return NextResponse.json({ participant: updatedParticipant });
     }
 

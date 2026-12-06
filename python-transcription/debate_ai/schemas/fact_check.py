@@ -45,3 +45,7 @@ class FactCheckResult(BaseModel):
             "evidence supports, contradicts, or falls short of verifying the claim."
         )
     )
+    uncertainty_note: str | None = Field(
+        default=None,
+        description="Any limitation in the evidence scope, missing context, or uncertainty. Null if none.",
+    )

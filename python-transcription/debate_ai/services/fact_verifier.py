@@ -45,7 +45,7 @@ def verify_claim(
     1. Base your verdict STRICTLY AND ONLY on the provided EVIDENCE. Do NOT use outside knowledge.
     2. If the EVIDENCE does not contain enough information to prove or disprove the claim, you MUST return INSUFFICIENT_EVIDENCE.
     3. If the EVIDENCE directly contradicts the claim, return REFUTED.
-    4. Clearly explain any uncertainty, missing context, or partial match for the human moderator.
+    4. Put any uncertainty, missing context, or evidence scope limitation in uncertainty_note.
 
     CLAIM: "{claim}"
 
