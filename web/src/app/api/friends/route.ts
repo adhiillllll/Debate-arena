@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { arenaName, publicUsername, safeFullName } from "@/lib/arena-identity";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -122,12 +123,13 @@ export async function GET(request: NextRequest) {
 
       const recentlyActive =
         inLiveDebate || u.updatedAt.getTime() >= fifteenMinutesAgo;
+      const handle = publicUsername(u.username);
 
       return {
         id: u.id,
-        name: u.displayName ?? u.username ?? "Debate User",
-        username: u.username ? `@${u.username}` : "No @username",
-        rawUsername: u.username ?? null,
+        name: safeFullName(u.displayName) ?? arenaName(u, "Debate User"),
+        username: handle ? `@${handle}` : "No @username",
+        rawUsername: handle,
         status: recentlyActive ? ("online" as const) : ("offline" as const),
         inLiveDebate,
         debates: approvedParticipations.length,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { arenaName } from "@/lib/arena-identity";
 import { requestDebateReport } from "@/lib/ai-service";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -209,8 +210,7 @@ export async function POST(
         p.id,
         {
           participant_id: p.id,
-          display_name:
-            p.user.displayName ?? p.user.username ?? `Participant (${p.role})`,
+          display_name: arenaName(p.user, `Participant (${p.role})`),
           role: p.role,
           vote_count: voteCounts.get(p.id) ?? 0,
         },

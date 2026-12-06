@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
+import { normalizeUsername, usernameHint, usernamePattern } from "@/lib/arena-identity";
 
 type ProfileData = {
   id: string;
@@ -345,10 +346,11 @@ export default function ProfilePage() {
                       placeholder="e.g. rahul_menon"
                       value={editing ? draft.username : profile.username}
                       readOnly={!editing}
-                      pattern="[A-Za-z0-9_]{3,30}"
-                      title="Use 3–30 letters, numbers, or underscores."
+                      required
+                      pattern={draft.username === profile.username ? undefined : usernamePattern}
+                      title={usernameHint}
                       onChange={(event) =>
-                        setDraft({ ...draft, username: event.target.value })
+                        setDraft({ ...draft, username: normalizeUsername(event.target.value) })
                       }
                       className={inputClass}
                     />

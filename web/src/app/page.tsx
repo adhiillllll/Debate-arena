@@ -1,16 +1,17 @@
 
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { prisma } from "@/lib/prisma";
+import { needsUsernameSetup } from "@/lib/username-profile";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import HomeClient from "@/components/home-client";
+import PublicLanding from "@/components/public-landing";
 
 export default function Home() {
   return (
     <Suspense
       fallback={
-        <main className="dashboard-shell flex min-h-screen items-center justify-center">
+        <main className="flex min-h-dvh items-center justify-center bg-[#F7F7F5] text-[#141413] [color-scheme:light]">
           Loading Debate Arena...
         </main>
       }
@@ -21,7 +22,7 @@ export default function Home() {
 }
 
 async function AuthenticatedHome() {
-  await connection()
+  await connection();
 
   const supabase = await createClient();
 
@@ -31,39 +32,10 @@ async function AuthenticatedHome() {
   } = await supabase.auth.getUser();
 
   if (error || !user) {
-    redirect("/login");
+    return <PublicLanding />;
   }
 
-  const userId = user.id;
-  const email = user.email ?? null;
-
-  const existingProfile = await prisma.user.findUnique({
-    where: {
-      id: userId,
-    },
-  });
-
-  if (!existingProfile) {
-    try {
-      await prisma.user.create({
-        data: {
-          id: userId,
-          displayName: email?.split("@")[0] ?? "Debate User",
-        },
-      });
-    } catch (error: unknown) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "P2002"
-      ) {
-        // Concurrent request already created this profile.
-      } else {
-        throw error;
-      }
-    }
-  }
+  if (await needsUsernameSetup(user)) redirect("/onboarding/username");
 
   return <HomeClient />;
 }

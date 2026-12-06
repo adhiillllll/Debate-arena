@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { arenaName, safeFullName } from "@/lib/arena-identity";
 
 const AGENT_NAME = "gemini-transcriber";
 const UUID_REGEX =
@@ -168,9 +169,8 @@ export async function POST(request: NextRequest) {
       }
 
       const fallbackDisplayName =
-        (user.user_metadata?.display_name as string | undefined) ??
-        (user.user_metadata?.full_name as string | undefined) ??
-        user.email?.split("@")[0] ??
+        safeFullName(user.user_metadata?.display_name) ??
+        safeFullName(user.user_metadata?.full_name) ??
         "Participant";
 
       const profile = await prisma.user.upsert({
@@ -233,8 +233,7 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      const displayName =
-        profile.displayName ?? profile.username ?? fallbackDisplayName;
+      const displayName = arenaName(profile, fallbackDisplayName);
 
       const canPublish =
         participant.role === "MODERATOR" || participant.role === "DEBATER";

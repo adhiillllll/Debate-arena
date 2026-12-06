@@ -1,6 +1,7 @@
 import { NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { arenaName, publicUsername } from "@/lib/arena-identity";
 
 export async function GET() {
   await connection();
@@ -191,7 +192,7 @@ export async function GET() {
         category: d.category,
         status: d.status,
         durationMinutes: d.durationMinutes,
-        hostName: d.host.displayName ?? d.host.username ?? "Moderator",
+        hostName: arenaName(d.host, "Moderator"),
         coreSummary: d.topicBrief?.coreSummary ?? d.description ?? null,
         myRole: d.participants[0]?.role ?? null,
         participantCount: d._count.participants,
@@ -209,18 +210,11 @@ export async function GET() {
       votesCount: r.debate._count.votes,
     }));
 
-    const displayName =
-      profile?.displayName ??
-      profile?.username ??
-      (user.user_metadata?.display_name as string | undefined) ??
-      user.email?.split("@")[0] ??
-      "Debater";
-
     return NextResponse.json({
       user: {
         id: user.id,
-        displayName,
-        username: profile?.username ?? null,
+        displayName: arenaName(profile, "Debater"),
+        username: publicUsername(profile?.username),
       },
       metrics: {
         hostedCount,

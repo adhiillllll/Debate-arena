@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { isValidUsername, normalizeUsername, publicUsername, safeFullName, usernameHint } from "@/lib/arena-identity";
+import { isUniqueConflict, usernameAvailable } from "@/lib/username-profile";
 
 type ProfilePreferences = {
   invitations: boolean;
@@ -50,9 +52,8 @@ export async function GET() {
     }
 
     const fallbackDisplayName =
-      (user.user_metadata?.display_name as string | undefined) ??
-      (user.user_metadata?.full_name as string | undefined) ??
-      user.email?.split("@")[0] ??
+      safeFullName(user.user_metadata?.display_name) ??
+      safeFullName(user.user_metadata?.full_name) ??
       "Debate User";
 
     const profile = await prisma.user.upsert({
@@ -95,8 +96,8 @@ export async function GET() {
     return NextResponse.json({
       profile: {
         id: profile.id,
-        displayName: profile.displayName ?? fallbackDisplayName,
-        username: profile.username ?? "",
+        displayName: safeFullName(profile.displayName) ?? publicUsername(profile.username) ?? fallbackDisplayName,
+        username: publicUsername(profile.username) ?? "",
         email: user.email ?? "",
         location: meta.location,
         bio: meta.bio,
@@ -168,12 +169,8 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ preferences: nextPrefs });
     }
 
-    const displayName =
-      typeof body.displayName === "string" ? body.displayName.trim() : "";
-    const rawUsername =
-      typeof body.username === "string"
-        ? body.username.trim().replace(/^@+/, "")
-        : "";
+    const displayName = safeFullName(body.displayName);
+    const normalizedUsername = normalizeUsername(body.username);
     const location =
       typeof body.location === "string" ? body.location.trim().slice(0, 80) : "";
     const bio =
@@ -183,38 +180,22 @@ export async function PATCH(request: NextRequest) {
 
     if (!displayName || displayName.length > 60) {
       return NextResponse.json(
-        { error: "Display name must be between 1 and 60 characters." },
+        { error: "Enter a display name of 1–60 characters without an email address." },
         { status: 400 }
       );
     }
 
-    if (rawUsername && !/^[A-Za-z0-9_]{3,30}$/.test(rawUsername)) {
-      return NextResponse.json(
-        {
-          error:
-            "Username must be 3–30 characters using letters, numbers, or underscores.",
-        },
-        { status: 400 }
-      );
-    }
-
-    const normalizedUsername = rawUsername ? rawUsername.toLowerCase() : null;
-
-    if (normalizedUsername) {
-      const taken = await prisma.user.findFirst({
-        where: {
-          username: { equals: normalizedUsername, mode: "insensitive" },
-          id: { not: user.id },
-        },
-        select: { id: true },
+    if (!isValidUsername(normalizedUsername)) {
+      // Keep existing longer handles when editing other profile information.
+      const existing = publicUsername(normalizedUsername) && await prisma.user.findUnique({
+        where: { id: user.id }, select: { username: true },
       });
-
-      if (taken) {
-        return NextResponse.json(
-          { error: `Username "@${normalizedUsername}" is already taken.` },
-          { status: 409 }
-        );
+      if (!existing || normalizeUsername(existing.username) !== normalizedUsername) {
+        return NextResponse.json({ error: usernameHint }, { status: 400 });
       }
+    }
+    if (!await usernameAvailable(normalizedUsername, user.id)) {
+      return NextResponse.json({ error: "That username is already taken." }, { status: 409 });
     }
 
     const updatedProfile = await prisma.user.upsert({
@@ -257,6 +238,7 @@ export async function PATCH(request: NextRequest) {
       },
     });
   } catch (error) {
+    if (isUniqueConflict(error)) return NextResponse.json({ error: "That username is already taken." }, { status: 409 });
     console.error("PATCH /api/profile error:", error);
     return NextResponse.json(
       { error: "Failed to save profile changes." },

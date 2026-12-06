@@ -2,6 +2,11 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { requestTopicBrief } from "@/lib/ai-service";
+import { arenaName, publicUsername, safeFullName } from "@/lib/arena-identity";
+
+function publicHost(host: { id: string; username: string | null; displayName: string | null }) {
+  return { id: host.id, username: publicUsername(host.username), displayName: arenaName(host, "Moderator") };
+}
 
 export async function GET(request: NextRequest) {
   await connection();
@@ -111,22 +116,22 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({
         created: createdDebates.map((d) => ({
           ...d,
+          host: publicHost(d.host),
           myRole: "MODERATOR" as const,
           myStatus: "APPROVED" as const,
         })),
         participated: participations.map((p) => ({
           ...p.debate,
+          host: publicHost(p.debate.host),
           myRole: p.role,
           myStatus: p.status,
           joinedAt: p.joinedAt,
         })),
         voted: votes.map((v) => ({
           ...v.debate,
+          host: publicHost(v.debate.host),
           votedAt: v.createdAt,
-          votedForName:
-            v.votedFor.user.displayName ??
-            v.votedFor.user.username ??
-            "Debater",
+          votedForName: arenaName(v.votedFor.user, "Debater"),
         })),
       });
     }
@@ -183,7 +188,7 @@ export async function GET(request: NextRequest) {
         maxDebaters: debate.maxDebaters,
         startsAt: debate.startsAt,
         createdAt: debate.createdAt,
-        host: debate.host,
+        host: publicHost(debate.host),
         topicBrief: debate.topicBrief,
         report: debate.report,
         _count: debate._count,
@@ -251,9 +256,8 @@ export async function POST(request: NextRequest) {
 
     // Ensure a matching row exists in `profiles` for foreign-key safety
     const fallbackDisplayName =
-      (user.user_metadata?.display_name as string | undefined) ??
-      (user.user_metadata?.full_name as string | undefined) ??
-      user.email?.split("@")[0] ??
+      safeFullName(user.user_metadata?.display_name) ??
+      safeFullName(user.user_metadata?.full_name) ??
       "Debater";
 
     await prisma.user.upsert({

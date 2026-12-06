@@ -143,7 +143,7 @@ export default function DashboardOverview() {
           <h1 className="mt-2 text-3xl font-bold text-[#192F50] dark:text-[#F8F5EC]">
             {loading
               ? "Welcome back"
-              : `Welcome back, ${data?.user.displayName ?? "Debater"}`}
+              : `Welcome back, ${data?.user.username ? "@" + data.user.username : data?.user.displayName ?? "Debater"}`}
           </h1>
 
           <p className="mt-2 text-slate-500 dark:text-slate-300">

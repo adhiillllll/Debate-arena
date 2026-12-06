@@ -2,6 +2,7 @@ import { RoomServiceClient } from "livekit-server-sdk";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { arenaName } from "@/lib/arena-identity";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -134,8 +135,7 @@ export async function GET(
       userId: p.userId,
       role: p.role,
       status: p.status,
-      displayName:
-        p.user.displayName ?? p.user.username ?? `Participant (${p.role})`,
+      displayName: arenaName(p.user, `Participant (${p.role})`),
     }));
 
     const recentComments = await prisma.debateComment.findMany({
@@ -243,7 +243,7 @@ export async function GET(
       participants: participantSummaries.filter((p) => p.status === "APPROVED"),
       comments: recentComments.reverse().map(({ user: author, ...comment }) => ({
         ...comment,
-        displayName: author.displayName ?? author.username ?? "Participant",
+        displayName: arenaName(author, "Participant"),
       })),
       transcripts: hydratedTranscripts,
       factChecks: hydratedFactChecks,

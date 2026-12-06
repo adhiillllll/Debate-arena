@@ -1,0 +1,47 @@
+.celestial-auth {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 2rem 1rem;
+  isolation: isolate;
+  position: relative;
+  color-scheme: dark;
+  color: #fafaf8;
+  background: radial-gradient(ellipse at 85% 15%, #22304080, transparent 48%),
+    linear-gradient(110deg, #03090ff5, #050b14c9 60%, #050b14ef), url("/mystic-forest.png") center/cover, #050b14;
+}
+.celestial-auth::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(1px 1px at 33px 56px, #eed4a2 80%, transparent),
+    radial-gradient(1px 1px at 118px 13px, #a8c9d9 80%, transparent);
+  background-size: 183px 171px, 229px 213px;
+  opacity: .42;
+}
+.celestial-auth-card {
+  width: min(100%, 27rem);
+  padding: clamp(1.4rem, 4vw, 2.2rem);
+  border-radius: 24px;
+  border: 1px solid rgba(255,255,255,.18);
+  background: rgba(255,255,255,.07);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 20px 80px #0007, inset 0 1px #ffffff12;
+}
+.celestial-auth-brand { display: inline-flex; align-items: center; gap: .65rem; margin-bottom: 1.5rem; font-weight: 600; }
+.celestial-auth-brand span { display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid #d9ad606e; background: #132637; color: #f6d99d; border-radius: 50%; font: 700 .76rem Georgia, serif; }
+.celestial-auth-card h1 { font: 500 clamp(1.7rem, 4vw, 2.1rem)/1.13 Georgia, serif; letter-spacing: -.03em; color: #fffaf1; }
+.celestial-auth-card :is(.auth-muted, .auth-eye) { color: #d2d9e0; }
+.celestial-auth-card input { background: #081420; color: #fafaf8; border: 1px solid #82919e; border-radius: .7rem; }
+.celestial-auth-card input::placeholder { color: #fafaf8; opacity: .78; }
+.celestial-auth-card :is(input, button, a):focus-visible { outline: 2px solid #f1ca82; outline-offset: 3px; }
+.celestial-auth-card button:disabled { opacity: .58; }
+.celestial-auth-card .auth-primary { background: #ebc98a; color: #15120d; border-radius: 999px; font-weight: 650; }
+.celestial-auth-card .auth-google { background: #101c28; border: 1px solid #74818b; color: #fafaf8; border-radius: 999px; }
+.celestial-auth-card .auth-primary:hover { background: #f5dab0; }
+.celestial-auth-card .auth-google:hover { background: #1b2a38; }
+.celestial-auth-card a:not(.auth-primary) { color: #f3d49a; }
+.celestial-auth-card .auth-divider { background: #84909a70; }
+.celestial-auth-card .auth-error, .celestial-auth-card [role="alert"] { color: #ffb6b7; }
+.celestial-auth-card .auth-success { color: #b5edcf; }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { arenaName, publicUsername } from "@/lib/arena-identity";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -82,11 +83,8 @@ export async function GET() {
         debateId: item.debate.id,
         debateTitle: item.debate.title,
         debateStatus: item.debate.status,
-        from:
-          item.debate.host.displayName ??
-          item.debate.host.username ??
-          "Moderator",
-        fromUsername: item.debate.host.username ?? null,
+        from: arenaName(item.debate.host, "Moderator"),
+        fromUsername: publicUsername(item.debate.host.username),
         category: item.debate.category ?? "General",
         format: item.debate.maxDebaters === 2
           ? "1 vs 1"
@@ -189,7 +187,7 @@ export async function POST(request: NextRequest) {
         return invitationConflict(invitation.status);
       }
       return NextResponse.json(
-        { invitation, inviteeName: invitee.displayName ?? invitee.username ?? "Participant" },
+        { invitation, inviteeName: arenaName(invitee, "Participant") },
         { status: 201 },
       );
     });

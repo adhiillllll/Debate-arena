@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { arenaName, safeFullName } from "@/lib/arena-identity";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,7 +38,7 @@ async function buildVoteSummary(debateId: string, userId: string) {
   const tally = debaters.map((d) => ({
     participantId: d.id,
     userId: d.userId,
-    displayName: d.user.displayName ?? d.user.username ?? "Debater",
+    displayName: arenaName(d.user, "Debater"),
     votes: countMap.get(d.id) ?? 0,
   }));
 
@@ -172,8 +173,7 @@ export async function POST(
     }
 
     const fallbackDisplayName =
-      (user.user_metadata?.display_name as string | undefined) ??
-      user.email?.split("@")[0] ??
+      safeFullName(user.user_metadata?.display_name) ??
       "Voter";
 
     await prisma.user.upsert({
