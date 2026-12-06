@@ -56,6 +56,7 @@ export type RoomParticipantSummary = {
   id: string;
   userId: string;
   role: "MODERATOR" | "DEBATER" | "AUDIENCE";
+  status: "APPROVED";
   displayName: string;
 };
 
@@ -92,12 +93,10 @@ function isSafeHttpUrl(url: string): boolean {
 export function LiveTranscriptPanel({
   initialTranscripts = [],
   participants = [],
-  timeline = false,
   audience = false,
 }: {
   initialTranscripts?: LiveTranscriptItem[];
   participants?: RoomParticipantSummary[];
-  timeline?: boolean;
   audience?: boolean;
 }) {
   const room = useRoomContext();
@@ -139,59 +138,40 @@ export function LiveTranscriptPanel({
     };
   }, [room]);
 
-  if (timeline) return <section className="glass timeline">
-    <header><h2>{audience ? "Live Debate Transcript" : "Live Bilingual Transcript"}</h2><small>en-IN / ml-IN</small></header>
-    {transcripts.length === 0 && <p>Waiting for speech…</p>}
-    {transcripts.map((item, i) => <article key={item.transcriptId || i}>
-      <time>{new Date(item.timestamp).toLocaleTimeString()}</time>
-      <strong>{item.displayName || participants.find(p => p.id === item.participantIdentity)?.displayName || "Speaker"}</strong><p>{item.text}</p>
-    </article>)}
-  </section>;
-
-  // Group speakers dynamically (prioritizing DEBATER roster)
-  const speakerGroups: Array<{
-    key: string;
-    label: string;
-    role: string;
-    items: LiveTranscriptItem[];
-  }> = [];
-
-  const seenKeys = new Set<string>();
-
-  for (const p of participants) {
-    if (p.role === "AUDIENCE" || p.role === "MODERATOR") continue;
-    seenKeys.add(p.id);
-    speakerGroups.push({
-      key: p.id,
-      label: p.displayName,
-      role: p.role,
-      items: transcripts.filter(
-        (t) =>
-          t.participantId === p.id || t.participantIdentity === p.id
-      ),
-    });
-  }
-
+  const speakerGroups = participants
+    .filter(p => p.role === "DEBATER")
+    .map(p => ({ participant: p, items: [] as LiveTranscriptItem[] }));
+  const groupsById = new Map(speakerGroups.map(group => [group.participant.id, group]));
+  const otherTranscripts = [];
   for (const item of transcripts) {
-    const speakerKey = item.participantId || item.participantIdentity;
-    if (!seenKeys.has(speakerKey)) {
-      seenKeys.add(speakerKey);
-      speakerGroups.push({
-        key: speakerKey,
-        label: item.displayName || item.participantIdentity,
-        role: item.role || "SPEAKER",
-        items: transcripts.filter(
-          (t) => (t.participantId || t.participantIdentity) === speakerKey
-        ),
-      });
-    }
+    const group = groupsById.get(item.participantId ?? "") ?? groupsById.get(item.participantIdentity);
+    if (group) group.items.push(item);
+    else otherTranscripts.push(item);
   }
 
-  return <section className="glass"><header><h2>Live Bilingual Transcript</h2><small>en-IN / ml-IN</small></header>
-    <p>{transcripts.length} utterances</p><div className="speaker-columns">{speakerGroups.map(group =>
-      <article key={group.key}><strong>{group.label}</strong>{group.items.length ? group.items.map((t,i) =>
-        <p key={t.transcriptId || i}><time>{new Date(t.timestamp).toLocaleTimeString()}</time>{t.text}</p>
-      ) : <p>Waiting for speech…</p>}</article>)}</div></section>;
+  return (
+    <section className="glass">
+      <header><h2>{audience ? "Live Debate Transcript" : "Live Bilingual Transcript"}</h2><small>en-IN / ml-IN</small></header>
+      <p>{transcripts.length} utterances</p>
+      <div className="speaker-columns">
+        {speakerGroups.map(({ participant, items }) => (
+          <article key={participant.id}>
+            <strong>{participant.displayName}</strong>
+            {items.length ? items.map((item, index) => (
+              <p key={item.transcriptId || index}><time>{new Date(item.timestamp).toLocaleTimeString()}</time>{item.text}</p>
+            )) : <p>Waiting for speech…</p>}
+          </article>
+        ))}
+      </div>
+      {otherTranscripts.map((item, index) => (
+        <article key={item.transcriptId || index}>
+          <time>{new Date(item.timestamp).toLocaleTimeString()}</time>
+          <strong>{item.displayName || "Speaker"}</strong>
+          <p>{item.text}</p>
+        </article>
+      ))}
+    </section>
+  );
 }
 
 export function LiveFactCheckPanel({

@@ -93,8 +93,9 @@ export default function InvitationsPage() {
 
   const updateInvitation = async (
     id: string,
-    status: "accepted" | "declined"
+    action: "ACCEPT" | "DECLINE"
   ) => {
+    if (updatingId) return;
     setUpdatingId(id);
     setError("");
     setFeedback("");
@@ -102,20 +103,25 @@ export default function InvitationsPage() {
       const response = await fetch("/api/invitations", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invitationId: id, status }),
+        body: JSON.stringify({ invitationId: id, action }),
       });
       const data = await response.json();
       if (!response.ok) {
         throw new Error(data.error ?? "Failed to update invitation.");
       }
 
+      const status = data.status === "APPROVED" ? "accepted" : "declined";
       setInvitations((current) =>
         current.map((invitation) =>
-          invitation.id === id ? { ...invitation, status } : invitation
+          invitation.id === id
+            ? { ...invitation, status, role: data.assignedRole ?? invitation.role }
+            : invitation
         )
       );
       setFeedback(
-        status === "accepted"
+        data.roleDowngraded
+          ? "All debater seats were filled. You joined as Audience."
+          : status === "accepted"
           ? "Invitation accepted. You can now enter the debate workspace."
           : "Invitation declined."
       );
@@ -407,13 +413,15 @@ export default function InvitationsPage() {
                       </p>
                     </div>
 
-                    {invitation.status === "pending" ? (
+                    {invitation.status === "pending" && invitation.debateStatus === "SCHEDULED" ? (
+                      <p className="text-sm text-gray-500 dark:text-slate-300">You can respond once the debate is live.</p>
+                    ) : invitation.status === "pending" ? (
                       <div className="flex shrink-0 flex-wrap gap-3">
                         <button
                           type="button"
-                          disabled={updatingId === invitation.id}
+                          disabled={updatingId !== null}
                           onClick={() =>
-                            void updateInvitation(invitation.id, "accepted")
+                            void updateInvitation(invitation.id, "ACCEPT")
                           }
                           className="rounded-xl bg-[#D9AD60] px-5 py-2.5 text-sm font-semibold text-[#192F50] transition hover:bg-[#C99A4C] disabled:opacity-50"
                         >
@@ -422,9 +430,9 @@ export default function InvitationsPage() {
 
                         <button
                           type="button"
-                          disabled={updatingId === invitation.id}
+                          disabled={updatingId !== null}
                           onClick={() =>
-                            void updateInvitation(invitation.id, "declined")
+                            void updateInvitation(invitation.id, "DECLINE")
                           }
                           className="rounded-xl border border-[#E7DFCF] px-5 py-2.5 text-sm font-medium text-gray-600 transition hover:bg-gray-100 disabled:opacity-50 dark:border-[#3B4C63] dark:text-slate-300 dark:hover:bg-[#304765]"
                         >
@@ -434,16 +442,10 @@ export default function InvitationsPage() {
                     ) : invitation.status === "accepted" ? (
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Link
-                          href={`/debates/${invitation.debateId}/precheck`}
+                          href={`/debates/${invitation.debateId}/${invitation.role === "AUDIENCE" ? "live" : "precheck"}`}
                           className="rounded-xl border border-[#D8DDE5] px-4 py-2 text-xs font-semibold transition hover:bg-[#F8F5EC] dark:border-[#52637C] dark:hover:bg-[#304765]"
                         >
-                          Brief & Precheck
-                        </Link>
-                        <Link
-                          href={`/debates/${invitation.debateId}/live`}
-                          className="rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30]"
-                        >
-                          Enter Room →
+                          {invitation.role === "AUDIENCE" ? "Enter Live Arena →" : "Topic Brief & Precheck →"}
                         </Link>
                       </div>
                     ) : (

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { LiveKitRoom, RoomAudioRenderer, useRoomContext, useParticipants, useSpeakingParticipants, useLocalParticipant } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
 import { LiveTranscriptPanel, LiveFactCheckPanel, type LiveTranscriptItem, type LiveFactCheckItem, type RoomParticipantSummary } from "@/components/live-debate-panels";
+import ThemeToggle from "@/components/theme-toggle";
 import "./room.css";
 
 type Role = RoomParticipantSummary["role"];
@@ -18,8 +19,14 @@ type Snapshot = {
   sources: { title: string; url: string }[];
   comments: DebateComment[];
 };
-type Votes = { tally: { participantId: string; displayName: string; votes: number }[]; totalVotes: number; myVoteParticipantId: string | null };
-type Peer = { id: string; name: string; accepted: boolean };
+type Votes = { tally: { participantId: string; votes: number }[]; myVoteParticipantId: string | null };
+type Peer = {
+  id: string;
+  name: string;
+  username: string;
+  debateParticipantStatus: "APPROVED" | "INVITED" | "PENDING" | "REJECTED" | null;
+  debateRole: Role | null;
+};
 async function request<T>(url: string, method = "GET", body?: object): Promise<T> {
   const res = await fetch(url, { method, cache: "no-store", headers: body ? { "Content-Type": "application/json" } : undefined, body: body && JSON.stringify(body) });
   const data = await res.json();
@@ -71,7 +78,7 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
   const connected = useParticipants(), speakers = useSpeakingParticipants();
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
   const [snapshot, setSnapshot] = useState(initial);
-  const [votes, setVotes] = useState<Votes>({ tally: [], totalVotes: 0, myVoteParticipantId: null });
+  const [votes, setVotes] = useState<Votes>({ tally: [], myVoteParticipantId: null });
   const [now, setNow] = useState(Date.now);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -85,8 +92,11 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
   const mod = me.role === "MODERATOR", audience = me.role === "AUDIENCE";
   const { debate, rounds } = snapshot;
   const commentsOn = debate.audienceCommentsEnabled;
-  const present = snapshot.participants.filter(p => connected.some(c => c.identity === p.id));
-  const debaters = present.filter(p => p.role === "DEBATER");
+  const { participants } = snapshot;
+  const assignedDebaters = participants.filter(p => p.role === "DEBATER");
+  const connectedById = new Map(connected.map(p => [p.identity, p]));
+  const speakingIds = new Set(speakers.map(p => p.identity));
+  const compactStage = assignedDebaters.length > 2;
   const round = rounds.find(r => r.startedAt && !r.endedAt);
   const remaining = round?.startedAt ? round.durationSeconds - (now - Date.parse(round.startedAt)) / 1000 : 0;
   const generation = useRef(0);
@@ -95,7 +105,8 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
     try {
       const [state, tally] = await Promise.all([request<Snapshot>(base + "/live?sync=1"), request<Votes>(base + "/vote")]);
       if (seq !== generation.current) return;
-      if (state.participants.find(p => p.id === me.id)?.role !== me.role) { await renew(); return; }
+      const approvedRole = state.participants.find(p => p.id === me.id)?.role;
+      if (approvedRole && approvedRole !== me.role) { await renew(); return; }
       setSnapshot(state); setVotes(tally);
     } catch (e) { if (seq === generation.current) setError(message(e)); }
   }, [base, me, renew]);
@@ -133,12 +144,16 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
   const progress = <progress max={round?.durationSeconds || 1} value={round ? Math.min(round.durationSeconds, Math.max(0, round.durationSeconds - remaining)) : 0} />;
   const stages = <ol className="stages">{rounds.map(r => <li key={r.id} aria-current={round?.id === r.id ? "step" : undefined}>
     {mod ? <button disabled={busy || debate.status === "ENDED"} onClick={() => action({ action: "start_round", roundId: r.id })}>{r.roundNumber}. {r.title}</button> : <>{r.roundNumber}. {r.title} <time>{clock(r.durationSeconds)}</time></>}</li>)}</ol>;
-  const transcript = <LiveTranscriptPanel initialTranscripts={initial.transcripts} participants={debaters} timeline={!mod} audience={audience} />;
-  const poll = <section className="glass"><header><h2>{audience ? "Audience Poll · Cast Your Vote" : "Audience Pulse & Live Poll"}</h2><small>{votes.totalVotes} votes</small></header>
-    {votes.tally.length === 0 && <p>Waiting for debaters.</p>}{votes.tally.map(c => {
-      const pct = votes.totalVotes ? Math.round(100 * c.votes / votes.totalVotes) : 0;
-      return <article key={c.participantId}><header><strong>{c.displayName}{!present.some(p => p.id === c.participantId) && " · Offline"}</strong><small>{pct}% · {c.votes} votes</small></header><progress max={100} value={pct} />
-        {audience && <button className="cream" disabled={busy || votes.myVoteParticipantId === c.participantId} onClick={() => action({ participantId: c.participantId }, true)}>{votes.myVoteParticipantId === c.participantId ? "Vote recorded" : "Cast Vote"}</button>}</article>;
+  const transcript = <LiveTranscriptPanel initialTranscripts={initial.transcripts} participants={assignedDebaters} audience={audience} />;
+  const votesById = new Map(votes.tally.map(candidate => [candidate.participantId, candidate.votes]));
+  const totalVotes = assignedDebaters.reduce((total, debater) => total + (votesById.get(debater.id) ?? 0), 0);
+  const poll = <section className="glass"><header><h2>{audience ? "Audience Poll · Cast Your Vote" : "Audience Pulse & Live Poll"}</h2><small>{totalVotes} votes</small></header>
+    {assignedDebaters.length === 0 && <p>Waiting for debaters.</p>}{assignedDebaters.map(debater => {
+      const count = votesById.get(debater.id) ?? 0;
+      const pct = totalVotes ? Math.round(100 * count / totalVotes) : 0;
+      const voted = votes.myVoteParticipantId === debater.id;
+      return <article key={debater.id}><header><strong>{debater.displayName}</strong><small>{connectedById.has(debater.id) ? "Online" : "Offline"} · {pct}% · {count} votes</small></header><progress max={100} value={pct} />
+        {audience && <button className="cream" disabled={busy || voted} onClick={() => action({ participantId: debater.id }, true)}>{voted ? "Vote recorded" : "Cast Vote"}</button>}</article>;
     })}</section>;
   const discussion = <section className="glass"><header><h2>{audience ? "Live Audience Comments" : "Audience Comments & Pulse"}</h2>{mod && <button disabled={busy} aria-pressed={commentsOn} onClick={() => action({ action: "set_audience_comments", enabled: !commentsOn })}>Comments: {commentsOn ? "ON" : "OFF"}</button>}</header>
     {snapshot.comments.map(comment => <article key={comment.id}>
@@ -153,8 +168,9 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
   return <div className={"room-shell " + me.role.toLowerCase()}>
     <RoomAudioRenderer muted={!sound} />
     <header className="glass command">{audience && <button onClick={leave}>← Back to Discover</button>}<small className="status">{debate.status}</small>
-      {audience ? <span>Listen-Only Audio</span> : <strong>{mod ? [debate.category, debate.durationMinutes + " min", "Debaters " + debaters.length + "/" + debate.maxDebaters].filter(Boolean).join(" · ") : debate.title}</strong>}
+      {audience ? <span>Listen-Only Audio</span> : <strong>{mod ? [debate.category, debate.durationMinutes + " min", `Debaters: ${assignedDebaters.length}/${debate.maxDebaters}`].filter(Boolean).join(" · ") : debate.title}</strong>}
       {mod && <Invite id={id} />}<span>{me.displayName} · {me.role}</span>
+      <div className="room-theme-toggle"><ThemeToggle /></div>
       {(mod || audience) && <Link href={`/debates/${id}/report`}>Post-Debate Report →</Link>}
       {audience && <button onClick={leave}>Leave Room</button>}
       {mod && debate.status !== "ENDED" && <button className="danger" disabled={busy} onClick={() => action({ status: debate.status === "LIVE" ? "ENDED" : "LIVE" })}>{debate.status === "LIVE" ? "End Debate" : "Start Debate"}</button>}</header>
@@ -163,12 +179,27 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
       {audience && <><h1>{debate.title}</h1><p>{debate.coreSummary || debate.description || debate.topic}</p></>}
       <header><h2>{round ? "Round " + round.roundNumber + " · " + round.title : "Round timer"}</h2><b className="clock">{round ? clock(remaining) : "––:––"}</b></header>{progress}
       {mod && <><footer><button disabled={busy || !round} onClick={() => action({ action: "reset_round_timer" })}>Restart Timer</button><button disabled={busy || debate.status === "ENDED"} onClick={() => action({ action: "next_round" })}>Next Round →</button>
-        {present.map(p => <small key={p.id}>{p.displayName} · {p.role} {p.role !== "AUDIENCE" && (connected.find(c => c.identity === p.id)?.isMicrophoneEnabled ? "· Mic on" : "· Muted")} {p.role !== "MODERATOR" && <button disabled={busy} onClick={() => action({ participantId: p.id, role: p.role === "DEBATER" ? "AUDIENCE" : "DEBATER" })}>{p.role === "DEBATER" ? "Set Audience" : "Make Debater"}</button>}</small>)}</footer>{stages}</>}
+        {participants.map(p => {
+          const peer = connectedById.get(p.id);
+          return <small key={p.id}>
+            {p.displayName} · {p.role} · <span className={peer ? "status" : undefined}>{peer ? "Online" : "Offline"}</span>
+            {peer && p.role !== "AUDIENCE" && (peer.isMicrophoneEnabled ? " · Mic on " : " · Muted ")}
+            {p.role !== "MODERATOR" && <button className="ml-1" disabled={busy} onClick={() => action({ participantId: p.id, role: p.role === "DEBATER" ? "AUDIENCE" : "DEBATER" })}>{p.role === "DEBATER" ? "Set Audience" : "Make Debater"}</button>}
+          </small>;
+        })}</footer>{stages}</>}
     </div>
-    {me.role === "DEBATER" && <section className="speaker-cards">{debaters.map((p,i) => {
-      const speaking = speakers.some(s => s.identity === p.id);
-      return <article key={p.id} className={speaking ? "speaking" : ""}><small>Debater {i + 1}</small><b className="avatar">{p.displayName.slice(0,1)}</b><strong>{p.displayName}</strong><p>{speaking ? "● Speaking" : "Listening"}</p></article>;
-    })}</section>}
+    {me.role === "DEBATER" && <section aria-label="Debater stage" className={`speaker-cards ${compactStage ? "grid-cols-2! lg:grid-cols-3! max-h-[35vh] overflow-y-auto p-1" : "grid-cols-1! sm:grid-cols-2! p-1"}`}>
+      {assignedDebaters.map((debater, index) => {
+        const online = connectedById.has(debater.id);
+        const speaking = online && speakingIds.has(debater.id);
+        return <article key={debater.id} className={`${compactStage ? "my-0! min-h-0! py-2!" : ""} ${speaking ? "speaking shadow-[0_0_12px_color-mix(in_srgb,var(--room-positive)_25%,transparent)]!" : ""}`}>
+          <small>Debater {index + 1}</small>
+          <b className={compactStage ? "avatar my-1! size-8! text-sm!" : "avatar"}>{debater.displayName.slice(0, 1)}</b>
+          <strong>{debater.displayName}</strong>
+          <p>{speaking ? "● Speaking" : online ? "Listening" : "Offline · Not joined yet"}</p>
+        </article>;
+      })}
+    </section>}
     {transcript}{mod && <LiveFactCheckPanel debateId={id} initialItems={initial.factChecks} canModerate />}
     <aside>{me.role === "DEBATER" ? <section className="glass"><h2>Debate Progress</h2>{stages}</section> : poll}{discussion}</aside></div>
     {brief && <section className="glass brief" role="dialog" aria-label="Topic brief and sources"><header><h2>{debate.title}</h2><button onClick={() => setBrief(false)}>Close</button></header><p>{debate.coreSummary || debate.description || debate.topic}</p>
@@ -179,31 +210,91 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
 }
 
 function Invite({ id }: { id: string }) {
-  const [open, setOpen] = useState(false), [peers, setPeers] = useState<Peer[]>([]), [feedback, setFeedback] = useState("");
-  const [inviting, setInviting] = useState(false);
-  async function toggle() {
-    setOpen(!open); if (open) return;
-    try { const data = await request<{ peers: Peer[] }>("/api/friends?accepted=true"); setPeers(data.peers.filter(p => p.accepted)); }
-    catch(e) { setFeedback(message(e)); }
-  }
-  async function invite(targetUserId: string, role: Role) {
-    if (inviting) return;
-    setInviting(true);
-    setFeedback("");
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [result, setResult] = useState<{ query: string; peers: Peer[]; error?: string }>();
+  const [linkFeedback, setLinkFeedback] = useState("");
+  const [invitingId, setInvitingId] = useState<string>();
+  const [peerFeedback, setPeerFeedback] = useState<Record<string, string>>({});
+  const query = search.trim();
+  const listing = result?.query === query ? result : undefined;
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const params = new URLSearchParams({ accepted: "true", debateId: id, q: query });
+    const timer = setTimeout(async () => {
+      try {
+        const { peers } = await request<{ peers: Peer[] }>(`/api/friends?${params}`);
+        if (active) setResult({ query, peers });
+      } catch (error) {
+        if (active) setResult({ query, peers: [], error: message(error) });
+      }
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [id, open, query]);
+
+  async function invite(peer: Peer, role: "DEBATER" | "AUDIENCE") {
+    if (invitingId) return;
+    setInvitingId(peer.id);
+    setPeerFeedback(current => ({ ...current, [peer.id]: "" }));
     try {
-      await request("/api/invitations", "POST", { debateId: id, targetUserId, role });
-      setFeedback("Invitation sent.");
+      await request("/api/invitations", "POST", { debateId: id, targetUserId: peer.id, role });
+      setResult(current => current && ({
+        ...current,
+        peers: current.peers.map(p => p.id === peer.id
+          ? { ...p, debateParticipantStatus: "INVITED", debateRole: role }
+          : p),
+      }));
+      setPeerFeedback(current => ({ ...current, [peer.id]: `Invitation sent to ${peer.name} as ${role === "DEBATER" ? "Debater" : "Audience"}.` }));
     } catch (e) {
-      setFeedback(message(e));
+      setPeerFeedback(current => ({ ...current, [peer.id]: message(e) }));
     } finally {
-      setInviting(false);
+      setInvitingId(undefined);
     }
   }
+
   async function copy(path: string) {
-    try { await navigator.clipboard.writeText(location.origin + "/debates/" + id + "/" + path); setFeedback("Link copied."); } catch(e) { setFeedback(message(e)); }
+    try { await navigator.clipboard.writeText(location.origin + "/debates/" + id + "/" + path); setLinkFeedback("Link copied."); } catch(e) { setLinkFeedback(message(e)); }
   }
-  return <div className="invite"><button className="cream" aria-expanded={open} onClick={toggle}>Invite Peers & Links</button>
-    {open && <section className="glass popover"><h2>Invite Arena Peers</h2>{peers.length === 0 && <p>No accepted peers available.</p>}
-      {peers.map(p => <article key={p.id}><strong>{p.name}</strong><footer><button disabled={inviting} onClick={() => invite(p.id,"DEBATER")}>Invite as Debater</button><button disabled={inviting} onClick={() => invite(p.id,"AUDIENCE")}>Invite as Voter</button></footer></article>)}
-      <button onClick={() => copy("precheck")}>Copy Debater Precheck Link</button><button onClick={() => copy("live")}>Copy Audience Voter Link</button><p role="status">{feedback}</p></section>}</div>;
+
+  return <div className="invite">
+    <button className="cream" aria-expanded={open} onClick={() => {
+      if (!open) {
+        setResult(undefined);
+        setLinkFeedback("");
+        setPeerFeedback({});
+      }
+      setOpen(!open);
+    }}>Invite Peers & Links</button>
+    {open && <section className="glass popover">
+      <h2>Invite Arena Peers</h2>
+      <input aria-label="Search Arena Peers" placeholder="Search name or @username" value={search}
+        onChange={event => setSearch(event.target.value)} />
+      {!listing && <p role="status">Loading Arena Peers...</p>}
+      {listing?.error && <p role="alert">{listing.error}</p>}
+      {listing && !listing.error && !listing.peers.length && <p>{query ? "No matching Arena Peers." : "No accepted peers available."}</p>}
+      {listing?.peers.map(peer => {
+        const statusLabel = peer.debateParticipantStatus === "APPROVED" ? "In Roster"
+          : peer.debateParticipantStatus === "INVITED" ? "Invited"
+          : peer.debateParticipantStatus === "PENDING" ? "Pending" : null;
+        return <article key={peer.id}>
+          <strong>{peer.name}</strong> <small>{peer.username}</small>
+          {statusLabel
+            ? <p>{statusLabel}{peer.debateRole && ` · ${peer.debateRole}`}</p>
+            : <footer>
+              <button disabled={!!invitingId} onClick={() => invite(peer, "DEBATER")}>Invite as Debater</button>
+              <button disabled={!!invitingId} onClick={() => invite(peer, "AUDIENCE")}>Invite as Voter</button>
+            </footer>}
+          {(invitingId === peer.id || peerFeedback[peer.id]) && <p role="status">{invitingId === peer.id ? "Sending invitation…" : peerFeedback[peer.id]}</p>}
+        </article>;
+      })}
+      <button onClick={() => copy("precheck")}>Copy Debater Precheck Link</button>
+      <button onClick={() => copy("live")}>Copy Audience Voter Link</button>
+      {linkFeedback && <p role="status">{linkFeedback}</p>}
+    </section>}
+  </div>;
 }

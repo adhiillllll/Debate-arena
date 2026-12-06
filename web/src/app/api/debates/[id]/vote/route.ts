@@ -8,7 +8,7 @@ const UUID_REGEX =
 async function buildVoteSummary(debateId: string, userId: string) {
   const [debaters, groupedVotes, userVote] = await Promise.all([
     prisma.debateParticipant.findMany({
-      where: { debateId, role: "DEBATER" },
+      where: { debateId, role: "DEBATER", status: "APPROVED" },
       include: {
         user: { select: { displayName: true, username: true } },
       },
@@ -154,7 +154,7 @@ export async function POST(
     }
 
     const targetDebater = debate.participants.find(
-      (p) => p.id === votedForParticipantId && p.role === "DEBATER"
+      (p) => p.id === votedForParticipantId && p.role === "DEBATER" && p.status === "APPROVED"
     );
 
     if (!targetDebater) {

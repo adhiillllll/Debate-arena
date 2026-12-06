@@ -133,6 +133,7 @@ export async function GET(
       id: p.id,
       userId: p.userId,
       role: p.role,
+      status: p.status,
       displayName:
         p.user.displayName ?? p.user.username ?? `Participant (${p.role})`,
     }));
@@ -238,7 +239,7 @@ export async function GET(
         endedAt: r.endedAt ? r.endedAt.toISOString() : null,
       })),
       sources: debate.debateEvidence.map(e => e.source),
-      participants: participantSummaries,
+      participants: participantSummaries.filter((p) => p.status === "APPROVED"),
       comments: recentComments.reverse().map(({ user: author, ...comment }) => ({
         ...comment,
         displayName: author.displayName ?? author.username ?? "Participant",
@@ -480,9 +481,9 @@ export async function PATCH(
       }
 
       const target = debate.participants.find((p) => p.id === targetId);
-      if (!target) {
+      if (!target || target.status !== "APPROVED") {
         return NextResponse.json(
-          { error: "Participant not found in this debate." },
+          { error: "Approved participant not found in this debate." },
           { status: 404 }
         );
       }
@@ -502,12 +503,15 @@ export async function PATCH(
           });
           if (occupied >= debate.maxDebaters) return null;
         }
-        return tx.debateParticipant.update({
-          where: { id: targetId }, data: { role: nextRole, status: "APPROVED" },
-          select: { id: true, role: true },
+        return tx.debateParticipant.updateMany({
+          where: { id: targetId, debateId, status: "APPROVED", role: { not: "MODERATOR" } },
+          data: { role: nextRole },
         });
       });
       if (!updatedParticipant) return NextResponse.json({ error: "All debater slots are filled." }, { status: 409 });
+      if (!updatedParticipant.count) {
+        return NextResponse.json({ error: "Approved participant not found in this debate." }, { status: 404 });
+      }
 
       const url = process.env.LIVEKIT_URL;
       if (url) {
@@ -526,7 +530,7 @@ export async function PATCH(
           return NextResponse.json({ error: "Role saved. LiveKit permission update failed. Retry the role update." }, { status: 502 });
         }
       }
-      return NextResponse.json({ participant: updatedParticipant });
+      return NextResponse.json({ participant: { id: targetId, role: nextRole } });
     }
 
     // Action 4: Update debate lifecycle status (and auto-start Round 1 on LIVE)
