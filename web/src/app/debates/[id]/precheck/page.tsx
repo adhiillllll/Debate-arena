@@ -93,45 +93,57 @@ function DebatePrecheckContent({
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [generating, setGenerating] = useState(false);
   const [validatingId, setValidatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
-  async function loadPrecheckData() {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/debates/${debateId}/precheck`);
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load precheck data.");
-      }
-
-      setDebate(data.debate);
-      setRole(data.participant?.role ?? "");
-      setBrief(data.topicBrief ?? null);
-      setEvidenceSources(data.evidenceSources ?? []);
-
-      const subMap: Record<string, SubmissionRecord> = {};
-      const draftMap: Record<string, string> = {};
-      for (const item of data.submissions ?? []) {
-        subMap[item.questionId] = item;
-        draftMap[item.questionId] = item.debaterResponse;
-      }
-      setSubmissions(subMap);
-      setDrafts((prev) => ({ ...draftMap, ...prev }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
-    void loadPrecheckData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debateId]);
+    let cancelled = false;
+
+    async function fetchPrecheck() {
+      try {
+        const response = await fetch(`/api/debates/${debateId}/precheck`, {
+          cache: "no-store",
+        });
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error ?? "Failed to load precheck data.");
+        }
+
+        if (cancelled) return;
+
+        setDebate(data.debate);
+        setRole(data.participant?.role ?? "");
+        setBrief(data.topicBrief ?? null);
+        setEvidenceSources(data.evidenceSources ?? []);
+
+        const subMap: Record<string, SubmissionRecord> = {};
+        const draftMap: Record<string, string> = {};
+        for (const item of data.submissions ?? []) {
+          subMap[item.questionId] = item;
+          draftMap[item.questionId] = item.debaterResponse;
+        }
+        setSubmissions(subMap);
+        setDrafts((prev) => ({ ...draftMap, ...prev }));
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Something went wrong.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void fetchPrecheck();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [debateId, refreshKey]);
 
   async function handleGenerateBrief() {
     setGenerating(true);
@@ -146,7 +158,8 @@ function DebatePrecheckContent({
       if (!response.ok) {
         throw new Error(data.error ?? "Failed to generate topic brief.");
       }
-      await loadPrecheckData();
+      setLoading(true);
+      setRefreshKey((k) => k + 1);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Topic brief generation failed."
@@ -190,7 +203,8 @@ function DebatePrecheckContent({
       setEvUrl("");
       setEvPublisher("");
       setEvContent("");
-      await loadPrecheckData();
+      setLoading(true);
+      setRefreshKey((k) => k + 1);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Evidence ingestion failed."

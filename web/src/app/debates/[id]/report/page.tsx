@@ -67,31 +67,44 @@ function DebateReportContent({
   const [togglingPublish, setTogglingPublish] = useState(false);
   const [error, setError] = useState("");
 
-  async function loadReport() {
-    setLoading(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/debates/${debateId}/report`);
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load report.");
-      }
-      setDebateTitle(data.debate.title);
-      setDebateStatus(data.debate.status);
-      setCanGenerate(Boolean(data.canGenerate));
-      setIsPendingApproval(Boolean(data.isPendingApproval));
-      setStats(data.stats);
-      setReport(data.report ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load report.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
-    void loadReport();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let cancelled = false;
+
+    async function fetchReport() {
+      try {
+        const response = await fetch(`/api/debates/${debateId}/report`, {
+          cache: "no-store",
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error ?? "Failed to load report.");
+        }
+        if (cancelled) return;
+
+        setDebateTitle(data.debate.title);
+        setDebateStatus(data.debate.status);
+        setCanGenerate(Boolean(data.canGenerate));
+        setIsPendingApproval(Boolean(data.isPendingApproval));
+        setStats(data.stats);
+        setReport(data.report ?? null);
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Could not load report."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void fetchReport();
+
+    return () => {
+      cancelled = true;
+    };
   }, [debateId]);
 
   async function handleGenerateReport() {

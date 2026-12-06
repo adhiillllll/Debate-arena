@@ -1,9 +1,11 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState, use } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ControlBar,
+  DisconnectButton,
   LiveKitRoom,
   RoomAudioRenderer,
 } from "@livekit/components-react";
@@ -74,6 +76,7 @@ function LiveDebateRoomContent({
   params: Promise<{ id: string }>;
 }) {
   const { id: debateId } = use(params);
+  const router = useRouter();
   const initializedRef = useRef(false);
 
   const [debate, setDebate] = useState<LiveDebateInfo | null>(null);
@@ -103,6 +106,11 @@ function LiveDebateRoomContent({
   const [submittingVoteId, setSubmittingVoteId] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [error, setError] = useState("");
+
+  const handleDisconnected = useCallback(() => {
+    setConnection(null);
+    router.replace(`/debates/${debateId}/precheck`);
+  }, [debateId, router]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -380,12 +388,22 @@ function LiveDebateRoomContent({
             <div className="rounded-2xl border border-[#E5DFD2] bg-white p-8 text-sm text-slate-500 dark:border-[#3B4C63] dark:bg-[#20334E]">
               Connecting to live debate arena...
             </div>
-          ) : error && !connection ? (
-            <div
-              role="alert"
-              className="rounded-2xl border border-red-300 bg-red-50 p-6 text-sm text-red-700"
-            >
-              {error}
+          ) : !connection ? (
+            <div className="rounded-2xl border border-[#E5DFD2] bg-white p-6 text-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+              {error ? (
+                <p role="alert" className="text-red-700 dark:text-red-300">
+                  {error}
+                </p>
+              ) : (
+                <p role="status">You are disconnected from the live room.</p>
+              )}
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-3 rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30]"
+              >
+                Rejoin Room
+              </button>
             </div>
           ) : (
             <>
@@ -676,6 +694,7 @@ function LiveDebateRoomContent({
                   connect={true}
                   audio={canSpeak}
                   video={false}
+                  onDisconnected={handleDisconnected}
                 >
                   <div
                     data-lk-theme="default"
@@ -707,13 +726,16 @@ function LiveDebateRoomContent({
                           precheck or ask the moderator to assign you a Debater
                           slot to speak.
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => window.location.reload()}
-                          className="rounded-lg border border-slate-300 bg-white px-3 py-1 font-semibold text-slate-800 hover:bg-slate-100"
-                        >
-                          Reload Permissions
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => window.location.reload()}
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1 font-semibold text-slate-800 hover:bg-slate-100"
+                          >
+                            Reload Permissions
+                          </button>
+                          <DisconnectButton>Leave</DisconnectButton>
+                        </div>
                       </div>
                     )}
 
