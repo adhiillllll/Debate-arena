@@ -59,11 +59,11 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-gray-100 px-4">
-      <div className="w-full max-w-md rounded-xl bg-white p-8 shadow">
+    <main className="flex min-h-screen items-center justify-center bg-slate-100 px-4 py-8 dark:bg-slate-950">
+      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-8 text-slate-900 shadow-sm [color-scheme:light]">
         <h1 className="mb-2 text-2xl font-bold">Reset your password</h1>
 
-        <p className="mb-6 text-sm text-gray-600">
+        <p className="mb-6 text-sm text-slate-600">
           Enter the email address associated with your Debate Arena account and
           we&apos;ll send you a reset link.
         </p>
@@ -81,7 +81,7 @@ export default function ForgotPasswordPage() {
               autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="w-full rounded-md border border-gray-300 px-3 py-2"
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:ring-1 focus:ring-slate-900 focus:outline-none"
               placeholder="you@example.com"
             />
           </div>
@@ -113,9 +113,9 @@ export default function ForgotPasswordPage() {
           </p>
         )}
 
-        <p className="mt-6 text-sm text-gray-600">
+        <p className="mt-6 text-sm text-slate-600">
           Remembered your password?{" "}
-          <Link href="/login" className="font-medium text-black underline">
+          <Link href="/login" className="font-medium text-slate-900 underline">
             Back to Sign In
           </Link>
         </p>

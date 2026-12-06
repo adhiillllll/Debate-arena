@@ -297,7 +297,7 @@ function DebatePrecheckContent({
   const isModerator = role === "MODERATOR";
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC]">
+    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row">
       <DashboardSidebar />
 
       <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
@@ -319,7 +319,7 @@ function DebatePrecheckContent({
           </div>
 
           {loading ? (
-            <div className="rounded-2xl border border-[#E5DFD2] bg-white p-8 text-sm text-slate-500 dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <div className="shell-glass p-8 text-sm text-slate-500">
               Loading debate precheck workspace...
             </div>
           ) : (
@@ -334,7 +334,7 @@ function DebatePrecheckContent({
               )}
 
               {debate && (
-                <header className="mb-6 rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                <header className="shell-glass mb-6 p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
                       {debate.category ?? "General"} · {debate.durationMinutes}{" "}
@@ -359,7 +359,7 @@ function DebatePrecheckContent({
               )}
 
               {/* Curated Reference Evidence Library */}
-              <section className="mb-8 rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+              <section className="shell-glass mb-8 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-lg font-bold">
@@ -559,7 +559,7 @@ function DebatePrecheckContent({
 
               {/* Topic Brief Overview */}
               {!brief ? (
-                <section className="rounded-2xl border border-dashed border-[#D9AD60] bg-white p-6 text-center dark:bg-[#20334E]">
+                <section className="shell-glass border-dashed border-[#D9AD60] p-6 text-center">
                   <p className="text-sm text-slate-600 dark:text-slate-300">
                     The AI Topic Brief has not been generated for this debate
                     yet.
@@ -577,7 +577,7 @@ function DebatePrecheckContent({
                 </section>
               ) : (
                 <>
-                  <section className="mb-8 rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                  <section className="shell-glass mb-8 p-6">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-lg font-bold">
                         AI Topic Brief & Core Framing
@@ -636,7 +636,7 @@ function DebatePrecheckContent({
                       return (
                         <article
                           key={q.question_id}
-                          className="rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]"
+                          className="shell-glass p-6"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-bold uppercase tracking-wide text-[#B58A42] dark:text-[#D9AD60]">
@@ -709,7 +709,7 @@ function DebatePrecheckContent({
                   </section>
 
                   {/* Launch Live Arena Footer */}
-                  <section className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                  <section className="shell-glass mt-8 flex flex-wrap items-center justify-between gap-4 p-6">
                     <div>
                       <h3 className="text-base font-bold">
                         {allPassed
@@ -752,7 +752,7 @@ export default function DebatePrecheckPage({
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-[#F8F5EC] text-[#192F50] dark:bg-[#101D30] dark:text-[#F8F5EC]">
+        <main className="dashboard-shell flex min-h-screen items-center justify-center">
           Loading debate precheck workspace...
         </main>
       }

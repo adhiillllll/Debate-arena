@@ -204,7 +204,7 @@ export default function DashboardOverview() {
           <Link
             key={stat.label}
             href={stat.href}
-            className="rounded-2xl border border-[#E5DFD2] bg-white p-5 transition hover:border-[#D9AD60] dark:border-[#3B4C63] dark:bg-[#20334E]"
+            className="shell-glass p-5 transition hover:border-[#D9AD60]"
           >
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-300">
               {stat.label}
@@ -223,7 +223,7 @@ export default function DashboardOverview() {
       <section className="grid gap-4 md:grid-cols-2">
         <Link
           href="/debates/create"
-          className="rounded-2xl bg-[#192F50] p-6 text-white transition hover:bg-[#304765]"
+          className="shell-glass shell-feature p-6 transition"
         >
           <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#D9AD60] text-xl font-bold text-[#192F50]">
             +
@@ -231,19 +231,19 @@ export default function DashboardOverview() {
 
           <h2 className="text-xl font-bold">Create a Debate</h2>
 
-          <p className="mt-2 text-sm text-slate-300">
+          <p className="mt-2 text-sm opacity-85">
             Generate an AI Topic Brief, run debater prechecks, and moderate a
             live room.
           </p>
 
-          <p className="mt-4 text-sm font-semibold text-[#D9AD60]">
+          <p className="mt-4 text-sm font-semibold">
             Create debate →
           </p>
         </Link>
 
         <Link
           href="/debates/discover"
-          className="rounded-2xl border border-[#E5DFD2] bg-white p-6 transition hover:border-[#D9AD60] dark:border-[#3B4C63] dark:bg-[#20334E]"
+          className="shell-glass p-6 transition hover:border-[#D9AD60]"
         >
           <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#E8EFED] text-xl text-[#5F9186] dark:bg-[#243F40] dark:text-[#9DC7BC]">
             ◉
@@ -291,7 +291,7 @@ export default function DashboardOverview() {
               return (
                 <article
                   key={room.id}
-                  className="flex flex-col justify-between rounded-2xl border border-[#E5DFD2] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]"
+                  className="shell-glass flex flex-col justify-between p-5"
                 >
                   <div>
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -379,7 +379,7 @@ export default function DashboardOverview() {
             {[1, 2, 3].map((n) => (
               <div
                 key={n}
-                className="animate-pulse rounded-2xl border border-[#E5DFD2] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]"
+                className="shell-glass animate-pulse p-5"
               >
                 <div className="h-5 w-24 rounded-full bg-slate-200 dark:bg-[#304765]" />
                 <div className="mt-4 h-6 w-4/5 rounded bg-slate-200 dark:bg-[#304765]" />
@@ -407,7 +407,7 @@ export default function DashboardOverview() {
               return (
                 <article
                   key={debate.id}
-                  className="flex flex-col justify-between rounded-2xl border border-[#E5DFD2] bg-white p-5 transition hover:border-[#D9AD60] dark:border-[#3B4C63] dark:bg-[#20334E]"
+                  className="shell-glass flex flex-col justify-between p-5 transition hover:border-[#D9AD60]"
                 >
                   <div>
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -456,7 +456,7 @@ export default function DashboardOverview() {
             })}
           </div>
         ) : (
-          <div className="rounded-2xl border border-[#E5DFD2] bg-white p-6 text-sm text-slate-500 dark:border-[#3B4C63] dark:bg-[#20334E] dark:text-slate-300">
+          <div className="shell-glass p-6 text-sm text-slate-500 dark:text-slate-300">
             No public debates are open right now.{" "}
             <Link
               href="/debates/create"
@@ -487,7 +487,7 @@ export default function DashboardOverview() {
             {data.recentReports.map((report) => (
               <article
                 key={report.id}
-                className="flex flex-col justify-between rounded-2xl border border-[#E5DFD2] bg-white p-5 transition hover:border-[#D9AD60] dark:border-[#3B4C63] dark:bg-[#20334E]"
+                className="shell-glass flex flex-col justify-between p-5 transition hover:border-[#D9AD60]"
               >
                 <div>
                   <div className="mb-3 flex items-center justify-between gap-2">

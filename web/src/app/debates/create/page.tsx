@@ -53,7 +53,7 @@ export default function CreateDebatePage() {
   }
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC] dark:[color-scheme:dark]">
+    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
       <DashboardSidebar />
 
       <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
@@ -80,7 +80,7 @@ export default function CreateDebatePage() {
 
           <form
             onSubmit={handleSubmit}
-            className="space-y-6 rounded-2xl border border-[#E5DFD2] bg-white p-5 shadow-sm sm:p-7 dark:border-[#3B4C63] dark:bg-[#20334E]"
+            className="shell-glass space-y-6 p-5 sm:p-7"
           >
             {/* Debate Topic */}
             <section>

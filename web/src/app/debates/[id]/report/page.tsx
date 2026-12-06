@@ -156,7 +156,7 @@ function DebateReportContent({
   const data = report?.reportData;
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC]">
+    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row">
       <DashboardSidebar />
 
       <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
@@ -207,7 +207,7 @@ function DebateReportContent({
           </div>
 
           {loading ? (
-            <div className="rounded-2xl border border-[#E5DFD2] bg-white p-8 text-sm text-slate-500 dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <div className="shell-glass p-8 text-sm text-slate-500">
               Loading post-debate analytical report...
             </div>
           ) : (
@@ -221,7 +221,7 @@ function DebateReportContent({
                 </div>
               )}
 
-              <header className="mb-6 rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+              <header className="shell-glass mb-6 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
@@ -254,7 +254,7 @@ function DebateReportContent({
               </header>
 
               {!data ? (
-                <section className="rounded-2xl border border-dashed border-[#D9AD60] bg-white p-8 text-center dark:bg-[#20334E]">
+                <section className="shell-glass border-dashed border-[#D9AD60] p-8 text-center">
                   <p className="text-sm text-slate-600 dark:text-slate-300">
                     {isPendingApproval
                       ? "The post-debate analytical report has been drafted and is awaiting moderator approval before publication."
@@ -266,7 +266,7 @@ function DebateReportContent({
               ) : (
                 <div className="space-y-6">
                   {/* Executive Summary */}
-                  <section className="rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                  <section className="shell-glass p-6">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-lg font-bold">Executive Synthesis</h2>
                       {report?.generatedAt && (
@@ -284,7 +284,7 @@ function DebateReportContent({
                   {/* Audience Vote Summary */}
                   {data.vote_summary &&
                     data.vote_summary.breakdown.length > 0 && (
-                      <section className="rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                      <section className="shell-glass p-6">
                         <div className="flex items-center justify-between">
                           <h2 className="text-lg font-bold">
                             Audience Poll Results
@@ -334,7 +334,7 @@ function DebateReportContent({
                       {data.participant_analyses.map((p) => (
                         <article
                           key={p.participant_id}
-                          className="rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]"
+                          className="shell-glass p-6"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <h3 className="text-base font-bold">
@@ -373,7 +373,7 @@ function DebateReportContent({
 
                   {/* Fact-Checked Claims Summary */}
                   {data.claim_highlights.length > 0 && (
-                    <section className="rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                    <section className="shell-glass p-6">
                       <h2 className="text-lg font-bold">
                         Factual Claims & Evidence Audit
                       </h2>
@@ -405,7 +405,7 @@ function DebateReportContent({
 
                   {/* Unanswered Questions & Moderator Takeaways */}
                   <section className="grid gap-4 md:grid-cols-2">
-                    <div className="rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                    <div className="shell-glass p-6">
                       <h3 className="text-base font-bold">
                         Important Unanswered Questions
                       </h3>
@@ -416,7 +416,7 @@ function DebateReportContent({
                       </ul>
                     </div>
 
-                    <div className="rounded-2xl border border-[#E5DFD2] bg-white p-6 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+                    <div className="shell-glass p-6">
                       <h3 className="text-base font-bold">
                         Moderator Takeaways
                       </h3>
@@ -445,7 +445,7 @@ export default function DebateReportPage({
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-[#F8F5EC] text-[#192F50] dark:bg-[#101D30] dark:text-[#F8F5EC]">
+        <main className="dashboard-shell flex min-h-screen items-center justify-center">
           Loading post-debate analytical report...
         </main>
       }

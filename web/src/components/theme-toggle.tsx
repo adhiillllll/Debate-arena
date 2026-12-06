@@ -38,7 +38,7 @@ function subscribe(onChange: () => void) {
 
 export default function ThemeToggle() {
   const isNight = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const label = isNight ? "Switch to light mode" : "Switch to night mode";
+  const label = isNight ? "Switch to light mode" : "Switch to dark mode";
 
   function toggleTheme() {
     const nextIsNight = !getSnapshot();
@@ -61,7 +61,7 @@ export default function ThemeToggle() {
       className="mb-3 flex min-h-11 w-full shrink-0 items-center gap-3 rounded-xl border border-[#D9AD60] bg-[#F8F5EC] px-3 py-2 text-sm font-semibold text-[#192F50] hover:bg-[#F3EBDD] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D9AD60] dark:bg-[#20334E] dark:text-[#D9AD60] dark:hover:bg-[#304765]"
     >
       {isNight ? <FiSun size={20} aria-hidden="true" /> : <FiMoon size={20} aria-hidden="true" />}
-      <span>{isNight ? "Light mode" : "Night mode"}</span>
+      <span>{isNight ? "Light Mode" : "Dark Mode"}</span>
     </button>
   );
 }

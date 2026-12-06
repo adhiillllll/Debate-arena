@@ -445,7 +445,7 @@ export default function Home() {
 
   if (connection) {
     return (
-      <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row">
+      <main className="dashboard-shell flex min-h-screen flex-col md:flex-row">
 
         <DashboardSidebar />
 
@@ -499,7 +499,7 @@ export default function Home() {
   }
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC] dark:[color-scheme:dark]">
+    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
       
       <DashboardSidebar />
 
@@ -514,7 +514,7 @@ export default function Home() {
               ← Back to Dashboard
             </button>
 
-            <div className="rounded-2xl border border-[#E5DFD2] bg-white p-7 shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <div className="shell-glass p-7">
               <p className="mb-2 text-sm font-medium text-[#B58A42] dark:text-[#D9AD60]">
                 PHASE 1 · AUDIO FOUNDATION
               </p>
@@ -597,7 +597,7 @@ export default function Home() {
           <div className="mx-auto max-w-7xl">
             <DashboardOverview />
 
-            <section className="mt-8 rounded-2xl border border-[#E5DFD2] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <section className="shell-glass mt-8 p-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="font-bold text-[#192F50] dark:text-[#F8F5EC]">

@@ -10,6 +10,16 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --shell-canvas: linear-gradient(135deg, #F8F5EC, #EFE8D8);
+  --shell-glow: rgba(217, 173, 96, 0.12);
+  --shell-surface: rgba(255, 255, 255, 0.72);
+  --shell-border: rgba(25, 47, 80, 0.10);
+  --shell-text: #192F50;
+  --shell-on-active: #F8F5EC;
+  --shell-accent: #B58A42;
+  --shell-gold: #D9AD60;
+  --shell-shadow: 0 8px 28px rgba(25, 47, 80, 0.06);
+  --shell-field: #FBF9F2;
 }
 
 @theme inline {
@@ -24,6 +34,18 @@
   --foreground: #F8F5EC;
 }
 
+html.dark {
+  --shell-canvas: linear-gradient(135deg, #05131A, #12566E);
+  --shell-glow: transparent;
+  --shell-surface: rgba(11, 37, 48, 0.72);
+  --shell-border: rgba(248, 245, 236, 0.14);
+  --shell-text: #F8F5EC;
+  --shell-on-active: #05131A;
+  --shell-accent: #D9AD60;
+  --shell-shadow: 0 8px 28px rgba(0, 14, 20, 0.24);
+  --shell-field: #14333E;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
@@ -33,6 +55,84 @@ body {
 /* Keep dashboard interaction styles scoped away from authentication pages. */
 .dashboard-shell {
   overflow-wrap: anywhere;
+  background: radial-gradient(ellipse at top right, var(--shell-glow), transparent 60%), var(--shell-canvas);
+  background-attachment: fixed;
+  color: var(--shell-text);
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+.shell-glass {
+  background: var(--shell-surface);
+  border: 1px solid var(--shell-border);
+  border-radius: 1.5rem;
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shell-shadow);
+}
+.shell-glass.border-dashed { border-style: dashed; }
+.dashboard-shell :is(a, button).shell-glass:hover, .shell-glass.shell-selected {
+  border-color: var(--shell-accent);
+}
+.shell-glass.shell-feature {
+  background: var(--shell-text);
+  color: var(--shell-on-active);
+}
+.dashboard-shell :where(input:not([type=checkbox], [type=radio], [type=file]), select, textarea) {
+  background-color: var(--shell-field);
+  color: var(--shell-text);
+}
+.shell-rail, .shell-mobile-bar { margin: .75rem; padding: 1rem; align-self: flex-start; }
+.shell-rail { display: none; }
+.shell-mobile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  align-self: stretch;
+}
+.shell-brand, .shell-link { display: flex; align-items: center; gap: .75rem; }
+.shell-brand { font-size: 1.125rem; font-weight: 750; letter-spacing: -.035em; }
+.shell-emblem {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  color: #192F50;
+  background: var(--shell-gold);
+  font-weight: 800;
+}
+.shell-nav { display: grid; gap: .375rem; margin-block: 2rem; }
+.shell-link, .shell-controls button, .shell-mobile-bar button, .shell-drawer-panel button {
+  border-radius: 9999px;
+}
+.shell-link { min-height: 44px; padding: .65rem 1rem; font-size: .875rem; font-weight: 550; }
+.shell-link:hover, .shell-controls button:hover { background: color-mix(in srgb, var(--shell-accent) 16%, transparent); }
+.shell-link.shell-create { background: var(--shell-gold); color: #192F50; }
+.shell-link[aria-current=page] { background: var(--shell-text); color: var(--shell-on-active); }
+.shell-create[aria-current=page] { box-shadow: inset 0 0 0 2px var(--shell-gold); }
+.shell-create[aria-current=page] svg { color: var(--shell-accent); }
+.shell-controls { margin-top: auto; padding-top: 1rem; border-top: 1px solid var(--shell-border); }
+.shell-controls button {
+  width: 100%; min-height: 44px; margin: 0; padding: .6rem .8rem;
+  background: transparent; color: var(--shell-text); border: 1px solid var(--shell-border);
+  font-size: .8125rem; font-weight: 600;
+}
+.shell-controls button[aria-pressed] { justify-content: center; gap: .5rem; }
+.shell-controls form { margin-top: .5rem; }
+.shell-mobile-bar button, .shell-drawer-panel button[aria-label="Close navigation"] {
+  display: grid; place-items: center; min-width: 44px; min-height: 44px; border: 1px solid var(--shell-border);
+}
+.shell-drawer {
+  position: fixed; inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh;
+  max-height: none; padding: .75rem; border: 0; color: var(--shell-text); background: transparent;
+}
+.shell-drawer::backdrop { background: rgba(5, 19, 26, .45); }
+.shell-drawer-panel { display: flex; flex-direction: column; width: min(18rem, 100%); height: 100%; padding: 1rem; overflow-y: auto; }
+@media (min-width: 48rem) {
+  .shell-mobile-bar { display: none; }
+  .shell-rail {
+    display: flex; flex-direction: column; position: sticky; top: .75rem; flex: 0 0 16rem;
+    height: calc(100dvh - 1.5rem); overflow-y: auto;
+  }
 }
 
 .dashboard-shell :is(a, button, input, select, textarea):focus-visible {

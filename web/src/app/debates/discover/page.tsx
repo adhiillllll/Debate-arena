@@ -145,7 +145,7 @@ export default function DiscoverDebatesPage() {
   }, [debates, search, category, status]);
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC] dark:[color-scheme:dark]">
+    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
       <DashboardSidebar />
 
       <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
@@ -185,7 +185,7 @@ export default function DiscoverDebatesPage() {
           </header>
 
           {/* Search and Filters */}
-          <section className="mb-8 rounded-2xl border border-[#E5DFD2] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]">
+          <section className="shell-glass mb-8 p-5">
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_220px_180px]">
               <div>
                 <label
@@ -289,7 +289,7 @@ export default function DiscoverDebatesPage() {
               {[1, 2, 3, 4, 5, 6].map((n) => (
                 <div
                   key={n}
-                  className="animate-pulse rounded-2xl border border-[#E5DFD2] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]"
+                  className="shell-glass animate-pulse p-5"
                 >
                   <div className="flex justify-between">
                     <div className="h-5 w-24 rounded-full bg-slate-200 dark:bg-[#304765]" />
@@ -319,7 +319,7 @@ export default function DiscoverDebatesPage() {
                 return (
                   <article
                     key={debate.id}
-                    className="flex flex-col rounded-2xl border border-[#E5DFD2] bg-white p-5 transition hover:-translate-y-0.5 hover:border-[#D9AD60] hover:shadow-sm dark:border-[#3B4C63] dark:bg-[#20334E]"
+                    className="shell-glass flex flex-col p-5 transition hover:-translate-y-0.5 hover:border-[#D9AD60] hover:shadow-sm"
                   >
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
@@ -427,7 +427,7 @@ export default function DiscoverDebatesPage() {
               })}
             </div>
           ) : (
-            <section className="rounded-2xl border border-[#E5DFD2] bg-white px-6 py-16 text-center dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <section className="shell-glass px-6 py-16 text-center">
               <h2 className="text-xl font-bold">No matching public debates</h2>
 
               <p className="mt-2 text-sm text-slate-500 dark:text-slate-300">

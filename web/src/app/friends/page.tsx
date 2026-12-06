@@ -135,7 +135,7 @@ export default function FriendsPage() {
   const coDebatersCount = peers.filter((p) => p.sharedDebates > 0).length;
 
   return (
-    <div className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC] dark:[color-scheme:dark]">
+    <div className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
       <DashboardSidebar />
 
       <main className="min-w-0 flex-1">
@@ -184,7 +184,7 @@ export default function FriendsPage() {
 
           {/* Summary */}
           <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="rounded-2xl border border-[#E7DFCF] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <div className="shell-glass p-5">
               <p className="text-sm text-gray-500 dark:text-slate-300">
                 Registered Debaters
               </p>
@@ -193,7 +193,7 @@ export default function FriendsPage() {
               </p>
             </div>
 
-            <div className="rounded-2xl border border-[#E7DFCF] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <div className="shell-glass p-5">
               <p className="text-sm text-gray-500 dark:text-slate-300">
                 Co-Debated With You
               </p>
@@ -202,7 +202,7 @@ export default function FriendsPage() {
               </p>
             </div>
 
-            <div className="rounded-2xl border border-[#E7DFCF] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <div className="shell-glass p-5">
               <p className="text-sm text-gray-500 dark:text-slate-300">
                 Recently Active
               </p>
@@ -272,14 +272,14 @@ export default function FriendsPage() {
               {[1, 2, 3, 4].map((n) => (
                 <div
                   key={n}
-                  className="animate-pulse rounded-2xl border border-[#E7DFCF] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]"
+                  className="shell-glass animate-pulse p-5"
                 >
                   <div className="h-12 w-48 rounded-xl bg-slate-200 dark:bg-[#304765]" />
                 </div>
               ))}
             </div>
           ) : filteredPeers.length === 0 ? (
-            <div className="rounded-2xl border border-[#E7DFCF] bg-white p-10 text-center dark:border-[#3B4C63] dark:bg-[#20334E]">
+            <div className="shell-glass p-10 text-center">
               <h2 className="font-semibold">No matching arena members</h2>
               <p className="mt-2 text-sm text-gray-500 dark:text-slate-300">
                 Try clearing your search filter or create a debate to invite new
@@ -301,7 +301,7 @@ export default function FriendsPage() {
                 return (
                   <div
                     key={peer.id}
-                    className="rounded-2xl border border-[#E7DFCF] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]"
+                    className="shell-glass p-5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <div className="flex items-center gap-4">

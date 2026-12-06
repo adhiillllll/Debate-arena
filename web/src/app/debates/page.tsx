@@ -169,7 +169,7 @@ export default function MyDebatesPage() {
   const currentDebates = groups[activeTab];
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC] dark:[color-scheme:dark]">
+    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
       <DashboardSidebar />
 
       <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
@@ -235,10 +235,10 @@ export default function MyDebatesPage() {
                   key={item.key}
                   type="button"
                   onClick={() => setActiveTab(item.key)}
-                  className={`rounded-2xl border p-5 text-left transition ${
+                  className={`shell-glass p-5 text-left transition ${
                     isSelected
-                      ? "border-[#B58A42] bg-white shadow-xs dark:border-[#D9AD60] dark:bg-[#20334E]"
-                      : "border-[#E5DFD2] bg-white hover:border-[#D9AD60] dark:border-[#3B4C63] dark:bg-[#20334E]"
+                      ? "shell-selected"
+                      : "hover:border-[#D9AD60]"
                   }`}
                 >
                   <div className="flex items-center justify-between">
@@ -269,7 +269,7 @@ export default function MyDebatesPage() {
           )}
 
           {/* Tabs & List */}
-          <section className="rounded-2xl border border-[#E5DFD2] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]">
+          <section className="shell-glass p-5">
             <div className="mb-6 flex flex-wrap gap-2 border-b border-[#E5DFD2] pb-4 dark:border-[#3B4C63]">
               {TABS.map((tab) => (
                 <button

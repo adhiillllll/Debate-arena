@@ -197,7 +197,7 @@ export default function ProfilePage() {
   ];
 
   return (
-    <div className="dashboard-shell flex min-h-screen flex-col bg-[#F8F5EC] text-[#192F50] md:flex-row dark:bg-[#101D30] dark:text-[#F8F5EC] dark:[color-scheme:dark]">
+    <div className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
       <DashboardSidebar />
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
         <div className="mx-auto max-w-7xl space-y-8">
@@ -223,7 +223,7 @@ export default function ProfilePage() {
 
           <section
             aria-label="Profile summary"
-            className="rounded-2xl border border-[#E5DFD2] bg-white p-5 sm:p-6 dark:border-[#3B4C63] dark:bg-[#20334E]"
+            className="shell-glass p-5 sm:p-6"
           >
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
               <div
@@ -272,7 +272,7 @@ export default function ProfilePage() {
             {statistics.map((stat) => (
               <div
                 key={stat.label}
-                className="rounded-2xl border border-[#E5DFD2] bg-white p-5 dark:border-[#3B4C63] dark:bg-[#20334E]"
+                className="shell-glass p-5"
               >
                 <p className="text-sm text-slate-500 dark:text-slate-300">
                   {stat.label}
@@ -298,7 +298,7 @@ export default function ProfilePage() {
             <section
               id="profile-details"
               aria-labelledby="profile-details-heading"
-              className="min-w-0 rounded-2xl border border-[#E5DFD2] bg-white p-5 sm:p-6 dark:border-[#3B4C63] dark:bg-[#20334E]"
+              className="shell-glass min-w-0 p-5 sm:p-6"
             >
               <h2 id="profile-details-heading" className="text-xl font-bold">
                 Basic information
@@ -473,7 +473,7 @@ export default function ProfilePage() {
             <div className="min-w-0 space-y-6">
               <section
                 aria-labelledby="account-settings-heading"
-                className="rounded-2xl border border-[#E5DFD2] bg-white p-5 sm:p-6 dark:border-[#3B4C63] dark:bg-[#20334E]"
+                className="shell-glass p-5 sm:p-6"
               >
                 <h2
                   id="account-settings-heading"
@@ -545,7 +545,7 @@ export default function ProfilePage() {
                   ))}
                 </div>
               </section>
-              <section className="rounded-2xl border border-[#E5DFD2] bg-[#F3EBDD] p-5 sm:p-6 dark:border-[#3B4C63] dark:bg-[#2B3543]">
+              <section className="shell-glass p-5 sm:p-6">
                 <h2 className="font-bold">Keep the conversation going</h2>
                 <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
                   Find your next topic or revisit the debates you have taken
