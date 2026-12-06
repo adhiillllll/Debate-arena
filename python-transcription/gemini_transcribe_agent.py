@@ -42,7 +42,6 @@ client = genai.Client(
 server = AgentServer()
 
 MODEL = TRANSCRIPTION_MODEL
-TRANSCRIPT_FILE = Path(__file__).resolve().parent / "gemini_transcripts.txt"
 LANGUAGE_TAG = ",".join(TRANSCRIPTION_LANGUAGE_CODES)
 
 
@@ -341,11 +340,6 @@ async def transcribe_track(
                                     f"[{timestamp}] [{speaker.display_name}] {text}"
                                 )
                                 print(f"\n{line}")
-
-                                with TRANSCRIPT_FILE.open(
-                                    "a", encoding="utf-8"
-                                ) as file:
-                                    file.write(line + "\n")
 
                                 transcript_id: str | None = None
                                 if debate_id:
