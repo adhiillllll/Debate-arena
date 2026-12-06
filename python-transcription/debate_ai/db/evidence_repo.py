@@ -1,6 +1,5 @@
 """
-Database operations for evidence_sources and evidence_chunks tables,
-plus the match_evidence_chunks() JOIN query used for semantic retrieval.
+Database operations for evidence_sources and evidence_chunks tables.
 """
 
 import uuid
@@ -84,31 +83,40 @@ def match_evidence_chunks(
     vector_str: str,
     match_count: int = MATCH_COUNT,
     similarity_threshold: float = SIMILARITY_THRESHOLD,
+    debate_id: str | None = None,
 ) -> list[dict]:
-    """
-    Call the ``match_evidence_chunks`` Postgres function and JOIN with
-    ``evidence_sources`` to include source title and URL in results.
-    """
+    """Find relevant pgvector chunks, optionally restricted to debate sources."""
     conn = None
     cur = None
     try:
         conn = get_connection()
         cur = conn.cursor()
 
-        query = """
+        debate_filter = """
+                AND EXISTS (
+                    SELECT 1 FROM public.debate_evidence de
+                    WHERE de."debateId" = %s::uuid AND de."sourceId" = ec."sourceId"
+                )
+        """ if debate_id else ""
+        query = f"""
             SELECT
-                m.id,
-                m."sourceId",
-                m.content,
-                m."chunkIndex",
-                m.similarity,
+                ec.id,
+                ec."sourceId",
+                ec.content,
+                ec."chunkIndex",
+                (1 - (ec.embedding <=> %s::vector(768)))::double precision AS similarity,
                 s.title,
                 s.url
-            FROM public.match_evidence_chunks(%s::vector(768), %s, %s) m
-            JOIN public.evidence_sources s ON s.id = m."sourceId"
-            ORDER BY m.similarity DESC;
+            FROM public.evidence_chunks ec
+            JOIN public.evidence_sources s ON s.id = ec."sourceId"
+            WHERE ec.embedding IS NOT NULL
+                AND 1 - (ec.embedding <=> %s::vector(768)) >= %s
+                {debate_filter}
+            ORDER BY ec.embedding <=> %s::vector(768)
+            LIMIT %s;
         """
-        cur.execute(query, (vector_str, match_count, similarity_threshold))
+        scope_params = (debate_id,) if debate_id else ()
+        cur.execute(query, (vector_str, vector_str, similarity_threshold, *scope_params, vector_str, match_count))
         rows = cur.fetchall()
 
         results = []

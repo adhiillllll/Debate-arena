@@ -82,8 +82,8 @@ export async function GET(
         },
         transcripts: {
           where: { isFinal: true },
-          orderBy: { createdAt: "asc" },
-          take: sync ? 0 : 200,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: 200,
         },
         factualClaims: {
           orderBy: { detectedAt: "desc" },
@@ -155,7 +155,7 @@ export async function GET(
       participantSummaries.map((p) => [p.id, p])
     );
 
-    const hydratedTranscripts = debate.transcripts.map((t) => {
+    const hydratedTranscripts = debate.transcripts.reverse().map((t) => {
       const speaker = t.participantId
         ? participantLookup.get(t.participantId)
         : undefined;
@@ -235,6 +235,7 @@ export async function GET(
         roundNumber: r.roundNumber,
         title: r.title,
         durationSeconds: r.durationSeconds,
+        pausedRemainingSeconds: r.pausedRemainingSeconds,
         startedAt: r.startedAt ? r.startedAt.toISOString() : null,
         endedAt: r.endedAt ? r.endedAt.toISOString() : null,
       })),
@@ -381,91 +382,81 @@ export async function PATCH(
       return NextResponse.json({ rounds });
     }
 
-    // Action 2: Advance to next round, start a specific round, or restart timer
-    if (
-      body.action === "next_round" ||
-      body.action === "start_round" ||
-      body.action === "reset_round_timer"
-    ) {
-      const now = new Date();
-      let currentRounds = debate.rounds;
-
-      if (currentRounds.length === 0) {
-        await prisma.debateRound.createMany({
-          data: buildDefaultRounds(debate.id, debate.durationMinutes),
-          skipDuplicates: true,
+    const action = typeof body.action === "string" ? body.action.toLowerCase() : "";
+    if (["pause", "resume", "restart", "reset_round_timer", "next_round", "start_round"].includes(action)) {
+      return await prisma.$transaction(async tx => {
+        // Serialize round transitions with other moderator updates.
+        await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+        const latest = await tx.debate.findUniqueOrThrow({
+          where: { id: debateId },
+          select: { status: true, durationMinutes: true },
         });
-        currentRounds = await prisma.debateRound.findMany({
-          where: { debateId: debate.id },
+        if (latest.status === "ENDED" || latest.status === "CANCELLED") {
+          return NextResponse.json({ error: "The debate is closed." }, { status: 409 });
+        }
+        const getRounds = () => tx.debateRound.findMany({
+          where: { debateId },
           orderBy: { roundNumber: "asc" },
         });
-      }
-
-      const activeRound =
-        currentRounds.find((r) => r.startedAt !== null && r.endedAt === null) ??
-        null;
-
-      if (body.action === "reset_round_timer") {
-        if (!activeRound) {
-          return NextResponse.json(
-            { error: "No active round is currently running." },
-            { status: 400 }
-          );
-        }
-        await prisma.debateRound.update({
-          where: { id: activeRound.id },
-          data: { startedAt: now, endedAt: null },
-        });
-      } else if (body.action === "start_round") {
-        const targetRoundId =
-          typeof body.roundId === "string" ? body.roundId.trim() : "";
-        const target = currentRounds.find((r) => r.id === targetRoundId);
-        if (!target) {
-          return NextResponse.json(
-            { error: "Round not found." },
-            { status: 404 }
-          );
-        }
-
-        if (activeRound && activeRound.id !== target.id) {
-          await prisma.debateRound.update({
-            where: { id: activeRound.id },
-            data: { endedAt: now },
+        let rounds = await getRounds();
+        if (rounds.length === 0 && action === "next_round") {
+          await tx.debateRound.createMany({
+            data: buildDefaultRounds(debateId, latest.durationMinutes),
+            skipDuplicates: true,
           });
+          rounds = await getRounds();
         }
 
-        await prisma.debateRound.update({
-          where: { id: target.id },
-          data: { startedAt: now, endedAt: null },
-        });
-      } else if (body.action === "next_round") {
-        if (activeRound) {
-          await prisma.debateRound.update({
-            where: { id: activeRound.id },
-            data: { endedAt: now },
+        const active = rounds.find(r => r.startedAt !== null && r.endedAt === null);
+        const now = new Date();
+        if (action === "next_round" && body.roundId && body.roundId !== active?.id) {
+          return NextResponse.json({ error: "The selected round is no longer active." }, { status: 409 });
+        }
+        if (action === "start_round" || action === "next_round") {
+          const target = action === "start_round"
+            ? rounds.find(r => r.id === body.roundId)
+            : rounds.find(r => active
+              ? r.roundNumber > active.roundNumber && r.endedAt === null
+              : r.startedAt === null);
+          if (!target) {
+            return NextResponse.json({ error: "No round is available to start." }, { status: 400 });
+          }
+          if (active && active.id !== target.id) {
+            await tx.debateRound.update({
+              where: { id: active.id },
+              data: { endedAt: now, pausedRemainingSeconds: null },
+            });
+          }
+          await tx.debateRound.update({
+            where: { id: target.id },
+            data: { startedAt: now, endedAt: null, pausedRemainingSeconds: null },
           });
+        } else {
+          if (!active?.startedAt || (body.roundId && body.roundId !== active.id)) {
+            return NextResponse.json({ error: "The selected round is no longer active." }, { status: 409 });
+          }
+          if (action === "pause" && active.pausedRemainingSeconds === null) {
+            const remaining = active.durationSeconds - (now.getTime() - active.startedAt.getTime()) / 1000;
+            await tx.debateRound.update({
+              where: { id: active.id },
+              data: { pausedRemainingSeconds: Math.max(0, Math.min(active.durationSeconds, Math.ceil(remaining))) },
+            });
+          } else if (action === "resume" && active.pausedRemainingSeconds !== null) {
+            const elapsed = active.durationSeconds - active.pausedRemainingSeconds;
+            await tx.debateRound.update({
+              where: { id: active.id },
+              data: { startedAt: new Date(now.getTime() - elapsed * 1000), pausedRemainingSeconds: null },
+            });
+          } else if (action === "restart" || action === "reset_round_timer") {
+            await tx.debateRound.update({
+              where: { id: active.id },
+              data: { startedAt: now, pausedRemainingSeconds: null },
+            });
+          }
         }
 
-        const nextRound = activeRound
-          ? currentRounds.find(
-              (r) => r.roundNumber > activeRound.roundNumber && r.endedAt === null
-            )
-          : currentRounds.find((r) => r.startedAt === null);
-
-        if (nextRound) {
-          await prisma.debateRound.update({
-            where: { id: nextRound.id },
-            data: { startedAt: now, endedAt: null },
-          });
-        }
-      }
-
-      const updatedRounds = await prisma.debateRound.findMany({
-        where: { debateId: debate.id },
-        orderBy: { roundNumber: "asc" },
+        return NextResponse.json({ rounds: await getRounds() });
       });
-
-      return NextResponse.json({ rounds: updatedRounds });
     }
 
     // Action 3: Promote or demote a participant's role (DEBATER <-> AUDIENCE)
@@ -545,58 +536,65 @@ export async function PATCH(
       );
     }
 
-    const now = new Date();
+    return await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+      const currentRounds = await tx.debateRound.findMany({
+        where: { debateId },
+        orderBy: { roundNumber: "asc" },
+      });
+      const now = new Date();
 
-    if (nextStatus === "LIVE") {
-      if (debate.rounds.length === 0) {
-        const seeded = buildDefaultRounds(debate.id, debate.durationMinutes).map(
-          (r, idx) => (idx === 0 ? { ...r, startedAt: now } : r)
-        );
-        await prisma.debateRound.createMany({
-          data: seeded,
-          skipDuplicates: true,
-        });
-      } else {
-        const hasActive = debate.rounds.some(
-          (r) => r.startedAt !== null && r.endedAt === null
-        );
-        if (!hasActive) {
-          const firstUnstarted = debate.rounds.find(
-            (r) => r.startedAt === null
+      if (nextStatus === "LIVE") {
+        if (currentRounds.length === 0) {
+          const seeded = buildDefaultRounds(debate.id, debate.durationMinutes).map(
+            (r, idx) => (idx === 0 ? { ...r, startedAt: now } : r)
           );
-          if (firstUnstarted) {
-            await prisma.debateRound.update({
-              where: { id: firstUnstarted.id },
-              data: { startedAt: now },
-            });
+          await tx.debateRound.createMany({
+            data: seeded,
+            skipDuplicates: true,
+          });
+        } else {
+          const hasActive = currentRounds.some(
+            (r) => r.startedAt !== null && r.endedAt === null
+          );
+          if (!hasActive) {
+            const firstUnstarted = currentRounds.find(
+              (r) => r.startedAt === null
+            );
+            if (firstUnstarted) {
+              await tx.debateRound.update({
+                where: { id: firstUnstarted.id },
+                data: { startedAt: now },
+              });
+            }
           }
         }
+      } else if (nextStatus === "ENDED") {
+        await tx.debateRound.updateMany({
+          where: {
+            debateId: debate.id,
+            startedAt: { not: null },
+            endedAt: null,
+          },
+          data: { endedAt: now, pausedRemainingSeconds: null },
+        });
       }
-    } else if (nextStatus === "ENDED") {
-      await prisma.debateRound.updateMany({
-        where: {
-          debateId: debate.id,
-          startedAt: { not: null },
-          endedAt: null,
+
+      const updated = await tx.debate.update({
+        where: { id: debateId },
+        data: {
+          status: nextStatus as "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED",
         },
-        data: { endedAt: now },
+        select: { id: true, status: true },
       });
-    }
 
-    const updated = await prisma.debate.update({
-      where: { id: debateId },
-      data: {
-        status: nextStatus as "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED",
-      },
-      select: { id: true, status: true },
+      const rounds = await tx.debateRound.findMany({
+        where: { debateId: debate.id },
+        orderBy: { roundNumber: "asc" },
+      });
+
+      return NextResponse.json({ debate: updated, rounds });
     });
-
-    const rounds = await prisma.debateRound.findMany({
-      where: { debateId: debate.id },
-      orderBy: { roundNumber: "asc" },
-    });
-
-    return NextResponse.json({ debate: updated, rounds });
   } catch (error) {
     console.error("PATCH /api/debates/[id]/live error:", error);
     return NextResponse.json(

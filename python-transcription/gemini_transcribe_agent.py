@@ -7,8 +7,9 @@ Usage:
 
 import asyncio
 import json
+import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -20,9 +21,12 @@ from livekit.agents import AgentServer, JobContext, cli
 from debate_ai.config import (
     GEMINI_API_KEY,
     TRANSCRIPTION_API_VERSION,
+    TRANSCRIPTION_DRAIN_TIMEOUT_S,
     TRANSCRIPTION_FRAME_MS,
     TRANSCRIPTION_LANGUAGE_CODES,
     TRANSCRIPTION_MODEL,
+    TRANSCRIPTION_SILENCE_MS,
+    TRANSCRIPTION_SPEECH_RMS_THRESHOLD,
 )
 from debate_ai.db.debate_repo import (
     get_debate_transcription_context,
@@ -79,6 +83,7 @@ def resolve_debate_id(ctx: JobContext) -> str | None:
         room_meta.get("debateId"),
         room_meta.get("debate_id"),
         ctx.room.name,
+        getattr(getattr(ctx.job, "room", None), "name", None),
     ):
         if is_valid_uuid(candidate):
             return str(candidate).strip()
@@ -158,6 +163,7 @@ async def run_fact_check_and_publish(
             speaker.display_name,
             timestamp,
             debate_context,
+            debate_id=debate_id,
         )
         if not results:
             return
@@ -217,19 +223,10 @@ async def transcribe_track(
     room: rtc.Room,
     debate_id: str | None,
     debate_context: str | None,
+    track_stopped: asyncio.Event,
+    mic_muted: asyncio.Event,
 ):
-    print(
-        f"Starting Gemini transcription worker for {speaker.display_name} "
-        f"(identity={speaker.identity}, role={speaker.role}, debate_id={debate_id})"
-    )
-
-    config = types.LiveConnectConfig(
-        response_modalities=["TEXT"],
-        input_audio_transcription=types.AudioTranscriptionConfig(
-            language_codes=TRANSCRIPTION_LANGUAGE_CODES,
-        ),
-    )
-
+    diagnostic(f"Starting Gemini transcription worker: participant={speaker.identity}")
     audio_stream = rtc.AudioStream(
         track=track,
         sample_rate=16000,
@@ -238,10 +235,186 @@ async def transcribe_track(
     )
     audio_iter = audio_stream.__aiter__()
     fact_check_tasks: set[asyncio.Task] = set()
+    utterances: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
 
+    async def publish_utterances():
+        while (utterance := await utterances.get()) is not None:
+            text, timestamp = utterance
+            transcript_id = None
+            persistence_debate_id = debate_id or (room.name if is_valid_uuid(room.name) else None)
+            if persistence_debate_id:
+                try:
+                    transcript_id = await asyncio.to_thread(
+                        save_final_transcript,
+                        persistence_debate_id,
+                        speaker.participant_id,
+                        text,
+                        LANGUAGE_TAG,
+                        timestamp,
+                    )
+                    diagnostic(f"Transcript saved to Postgres: id={transcript_id}")
+                except Exception as exc:
+                    diagnostic(f"Transcript persistence failed (continuing broadcast): {exc}")
+
+            message = {
+                "type": "transcript",
+                "transcriptId": transcript_id,
+                "participantIdentity": speaker.identity,
+                "participantId": speaker.participant_id,
+                "displayName": speaker.display_name,
+                "role": speaker.role,
+                "text": text,
+                "timestamp": timestamp,
+                "language": LANGUAGE_TAG,
+            }
+            try:
+                await room.local_participant.publish_data(
+                    json.dumps(message).encode("utf-8"),
+                    reliable=True,
+                    topic="debate-transcript",
+                )
+                diagnostic(f"Transcript published: participant={speaker.identity}")
+            except Exception as exc:
+                diagnostic(f"Transcript broadcast failed: {exc}")
+                continue
+
+            task = asyncio.create_task(
+                run_fact_check_and_publish(
+                    text, speaker, timestamp, room, persistence_debate_id, transcript_id, debate_context
+                )
+            )
+            fact_check_tasks.add(task)
+            task.add_done_callback(fact_check_tasks.discard)
+
+    def can_send_audio():
+        return publication.subscribed and not (
+            publication.muted or mic_muted.is_set() or track_stopped.is_set()
+        )
+
+    async def run_session(session):
+        stop_event = asyncio.Event()
+        finalized: list[str] = []
+        interim = ""
+        received_response = False
+        saw_speech = False
+        silence_ms = 0
+        stream_ended = False
+        draining = False
+
+        def flush(include_interim=False):
+            nonlocal interim
+            if include_interim and interim:
+                finalized.append(interim)
+                interim = ""
+            if finalized:
+                utterances.put_nowait((
+                    " ".join(finalized),
+                    datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                ))
+                finalized.clear()
+
+        async def send_audio():
+            nonlocal saw_speech, silence_ms, stream_ended
+            frames_seen = 0
+            frames_sent = 0
+            peak_rms = 0.0
+            while can_send_audio():
+                try:
+                    event = await asyncio.wait_for(audio_iter.__anext__(), timeout=0.25)
+                except asyncio.TimeoutError:
+                    continue
+                except StopAsyncIteration:
+                    track_stopped.set()
+                    break
+
+                if not can_send_audio():
+                    break
+                samples = event.frame.data
+                rms = (
+                    math.sqrt(sum(sample * sample for sample in samples) / len(samples)) / 32768
+                    if samples else 0.0
+                )
+                peak_rms = max(peak_rms, rms)
+                frames_seen += 1
+                if rms >= TRANSCRIPTION_SPEECH_RMS_THRESHOLD:
+                    saw_speech = True
+                    silence_ms = 0
+                    stream_ended = False
+                elif saw_speech and not stream_ended:
+                    silence_ms += TRANSCRIPTION_FRAME_MS
+                if not stream_ended:
+                    await session.send_realtime_input(
+                        audio=types.Blob(data=bytes(samples), mime_type="audio/pcm;rate=16000")
+                    )
+                    frames_sent += 1
+                    if silence_ms >= TRANSCRIPTION_SILENCE_MS:
+                        flush()
+                        await session.send_realtime_input(audio_stream_end=True)
+                        stream_ended = True
+                if frames_seen == 1 or frames_seen % 50 == 0:
+                    diagnostic(
+                        f"Gemini audio: participant={speaker.identity} frames={frames_seen} sent={frames_sent} "
+                        f"rms={peak_rms:.5f} received_response={received_response}"
+                    )
+                    peak_rms = 0.0
+
+        async def receive_transcripts():
+            nonlocal received_response, interim
+            while not stop_event.is_set():
+                async for response in session.receive():
+                    if not received_response:
+                        diagnostic(f"First Gemini response received: participant={speaker.identity}")
+                        received_response = True
+                    content = response.server_content
+                    if content is None:
+                        continue
+                    partial = content.interim_input_transcription
+                    final = content.input_transcription
+                    if partial and partial.text:
+                        interim = partial.text.strip()
+                    if final and final.text and final.text.strip():
+                        finalized.append(final.text.strip())
+                        interim = ""
+                    if content.turn_complete or silence_ms >= TRANSCRIPTION_SILENCE_MS:
+                        flush()
+                    if draining and content.turn_complete:
+                        return
+
+        sender = asyncio.create_task(send_audio())
+        receiver = asyncio.create_task(receive_transcripts())
+        try:
+            done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+
+            # Save finalized text immediately and give Gemini a bounded chance to
+            # return the last segment after the microphone stops.
+            flush()
+            draining = True
+            if not receiver.done():
+                try:
+                    if not stream_ended:
+                        await asyncio.wait_for(
+                            session.send_realtime_input(audio_stream_end=True),
+                            timeout=TRANSCRIPTION_DRAIN_TIMEOUT_S,
+                        )
+                    await asyncio.wait((receiver,), timeout=TRANSCRIPTION_DRAIN_TIMEOUT_S)
+                    if receiver.done():
+                        receiver.result()
+                except asyncio.TimeoutError:
+                    diagnostic(f"Timed out ending Gemini audio: participant={speaker.identity}")
+        finally:
+            flush(include_interim=not can_send_audio())
+            stop_event.set()
+            for task in (sender, receiver):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(sender, receiver, return_exceptions=True)
+
+    publisher = asyncio.create_task(publish_utterances())
+    language_codes = TRANSCRIPTION_LANGUAGE_CODES
     try:
-        while publication.subscribed:
-            # Drain frames without opening a Gemini Live socket while mic is muted
+        while publication.subscribed and not track_stopped.is_set():
             if publication.muted:
                 try:
                     await asyncio.wait_for(audio_iter.__anext__(), timeout=0.25)
@@ -252,204 +425,40 @@ async def transcribe_track(
                 continue
 
             try:
-                diagnostic(
-                    f"Connecting to Gemini: participant={speaker.identity} "
-                    f"model={MODEL} langs={TRANSCRIPTION_LANGUAGE_CODES}"
+                mic_muted.clear()
+                # An empty language list enables multilingual auto-detection.
+                config = types.LiveConnectConfig(
+                    response_modalities=["TEXT"],
+                    input_audio_transcription=types.AudioTranscriptionConfig(
+                        language_codes=language_codes,
+                    ),
                 )
-                async with client.aio.live.connect(
-                    model=MODEL,
-                    config=config,
-                ) as session:
-                    diagnostic(
-                        f"Gemini session connected: participant={speaker.identity}"
-                    )
-
-                    async def send_audio():
-                        frames_sent = 0
-                        try:
-                            while publication.subscribed and not publication.muted:
-                                try:
-                                    event = await asyncio.wait_for(
-                                        audio_iter.__anext__(), timeout=0.25
-                                    )
-                                except asyncio.TimeoutError:
-                                    continue
-                                except StopAsyncIteration:
-                                    break
-
-                                audio_bytes = bytes(event.frame.data)
-                                if frames_sent == 0:
-                                    diagnostic(
-                                        f"First audio frame received: participant={speaker.identity} "
-                                        f"bytes={len(audio_bytes)}"
-                                    )
-
-                                await session.send_realtime_input(
-                                    audio=types.Blob(
-                                        data=audio_bytes,
-                                        mime_type="audio/pcm;rate=16000",
-                                    )
-                                )
-                                frames_sent += 1
-                                if frames_sent == 1 or frames_sent % 100 == 0:
-                                    diagnostic(
-                                        f"Audio frames sent to Gemini: participant={speaker.identity} "
-                                        f"count={frames_sent}"
-                                    )
-                        finally:
-                            diagnostic(
-                                f"Audio sender ending: participant={speaker.identity} "
-                                f"frames_sent={frames_sent}"
-                            )
-                            try:
-                                await session.send_realtime_input(
-                                    audio_stream_end=True
-                                )
-                            except Exception:
-                                pass
-
-                    async def receive_transcripts():
-                        received_response = False
-                        async for response in session.receive():
-                            if not received_response:
-                                diagnostic(
-                                    f"First Gemini response received: participant={speaker.identity}"
-                                )
-                                received_response = True
-                            content = response.server_content
-                            if not content:
-                                continue
-
-                            partial = content.interim_input_transcription
-                            final = content.input_transcription
-
-                            if partial and partial.text:
-                                print(
-                                    f"\r[{speaker.display_name} - live] {partial.text}",
-                                    end="",
-                                    flush=True,
-                                )
-
-                            if final and final.text and final.text.strip():
-                                text = final.text.strip()
-                                timestamp = datetime.now().isoformat(
-                                    timespec="seconds"
-                                )
-
-                                line = (
-                                    f"[{timestamp}] [{speaker.display_name}] {text}"
-                                )
-                                print(f"\n{line}")
-
-                                transcript_id: str | None = None
-                                if debate_id:
-                                    try:
-                                        transcript_id = await asyncio.to_thread(
-                                            save_final_transcript,
-                                            debate_id,
-                                            speaker.participant_id,
-                                            text,
-                                            LANGUAGE_TAG,
-                                            timestamp,
-                                        )
-                                        diagnostic(
-                                            f"Transcript saved to Postgres: id={transcript_id} "
-                                            f"debate={debate_id} participant={speaker.participant_id}"
-                                        )
-                                    except Exception as db_exc:
-                                        diagnostic(
-                                            f"DB persistence error for transcript (continuing broadcast): {db_exc}"
-                                        )
-
-                                message = {
-                                    "type": "transcript",
-                                    "transcriptId": transcript_id,
-                                    "participantIdentity": speaker.identity,
-                                    "participantId": speaker.participant_id,
-                                    "displayName": speaker.display_name,
-                                    "role": speaker.role,
-                                    "text": text,
-                                    "timestamp": timestamp,
-                                    "language": LANGUAGE_TAG,
-                                }
-
-                                await room.local_participant.publish_data(
-                                    json.dumps(message).encode("utf-8"),
-                                    reliable=True,
-                                    topic="debate-transcript",
-                                )
-
-                                print(
-                                    f"Transcript published for {speaker.display_name}"
-                                )
-
-                                fc_task = asyncio.create_task(
-                                    run_fact_check_and_publish(
-                                        text=text,
-                                        speaker=speaker,
-                                        timestamp=timestamp,
-                                        room=room,
-                                        debate_id=debate_id,
-                                        transcript_id=transcript_id,
-                                        debate_context=debate_context,
-                                    )
-                                )
-                                fact_check_tasks.add(fc_task)
-                                fc_task.add_done_callback(
-                                    fact_check_tasks.discard
-                                )
-
-                        diagnostic(
-                            f"Gemini receive stream ended: participant={speaker.identity}"
-                        )
-
-                    sender = asyncio.create_task(send_audio())
-                    receiver = asyncio.create_task(receive_transcripts())
-
-                    done, pending = await asyncio.wait(
-                        [sender, receiver],
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-
-                    # Give Gemini up to 1.5s to flush final transcript when mic mutes
-                    if sender in done and receiver in pending and publication.muted:
-                        try:
-                            await asyncio.wait_for(receiver, timeout=1.5)
-                        except (asyncio.TimeoutError, Exception):
-                            pass
-
-                    for task in pending:
-                        if not task.done():
-                            task.cancel()
-
-                    await asyncio.gather(*pending, return_exceptions=True)
-
-                    for task in done:
-                        if not task.cancelled() and task.exception():
-                            raise task.exception()
-
-            except asyncio.CancelledError:
-                raise
-            except Exception as session_exc:
-                diagnostic(
-                    f"Gemini session closed for {speaker.display_name} "
-                    f"({session_exc}); reconnecting if track stays active..."
-                )
+                async with client.aio.live.connect(model=MODEL, config=config) as session:
+                    diagnostic(f"Gemini session connected: participant={speaker.identity} model={MODEL}")
+                    await run_session(session)
+            except Exception as exc:
+                detail = str(exc).lower()
+                if language_codes and "language" in detail and any(
+                    reason in detail for reason in ("unsupported", "not supported", "invalid", "only one", "multiple", "reject")
+                ):
+                    language_codes = []
+                    diagnostic("Gemini rejected language hints. Retrying with automatic detection.")
+                    continue
+                diagnostic(f"Gemini session failed: participant={speaker.identity} error={exc}")
                 await asyncio.sleep(0.5)
-
-    except asyncio.CancelledError:
-        diagnostic(f"Transcription task cancelled: participant={speaker.identity}")
-        raise
     finally:
+        utterances.put_nowait(None)
+        await publisher
         await audio_stream.aclose()
-        print(f"Transcription stopped for {speaker.display_name}")
+        diagnostic(f"Transcription stopped: participant={speaker.identity}")
 
 
 @server.rtc_session(agent_name="gemini-transcriber")
 async def entrypoint(ctx: JobContext):
     ctx.log_context_fields = {"room": ctx.room.name}
-    tasks: dict[str, asyncio.Task] = {}
-    debate_id: str | None = None
+    tracks: dict[str, tuple[asyncio.Task, asyncio.Event, asyncio.Event]] = {}
+    tasks: set[asyncio.Task] = set()
+    debate_id = resolve_debate_id(ctx)
     debate_context: str | None = None
 
     async def on_shutdown(reason):
@@ -473,9 +482,9 @@ async def entrypoint(ctx: JobContext):
     def on_track_unsubscribed(track, publication, participant):
         diagnostic(f"Track unsubscribed: {describe_track(publication, participant)}")
         key = f"{participant.identity}:{track.sid}"
-        existing = tasks.pop(key, None)
-        if existing and not existing.done():
-            existing.cancel()
+        existing = tracks.pop(key, None)
+        if existing:
+            existing[1].set()
 
     @ctx.room.on("track_subscription_failed")
     def on_track_subscription_failed(participant, track_sid, error):
@@ -487,6 +496,9 @@ async def entrypoint(ctx: JobContext):
     @ctx.room.on("track_muted")
     def on_track_muted(participant, publication):
         diagnostic(f"Track muted: {describe_track(publication, participant)}")
+        existing = tracks.get(f"{participant.identity}:{publication.sid}")
+        if existing:
+            existing[2].set()
 
     @ctx.room.on("track_unmuted")
     def on_track_unmuted(participant, publication):
@@ -519,11 +531,13 @@ async def entrypoint(ctx: JobContext):
             return
 
         key = f"{participant.identity}:{track.sid}"
-        existing = tasks.get(key)
-        if existing and not existing.done():
+        existing = tracks.get(key)
+        if existing and not existing[0].done():
             return
 
-        tasks[key] = asyncio.create_task(
+        track_stopped = asyncio.Event()
+        mic_muted = asyncio.Event()
+        task = asyncio.create_task(
             transcribe_track(
                 track,
                 publication,
@@ -531,12 +545,17 @@ async def entrypoint(ctx: JobContext):
                 ctx.room,
                 debate_id,
                 debate_context,
+                track_stopped,
+                mic_muted,
             )
         )
+        tracks[key] = (task, track_stopped, mic_muted)
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     diagnostic(f"Connecting to LiveKit room: {ctx.room.name}")
     await ctx.connect()
-    debate_id = resolve_debate_id(ctx)
+    debate_id = debate_id or resolve_debate_id(ctx)
     if debate_id:
         try:
             db_ctx = await asyncio.to_thread(
@@ -563,9 +582,9 @@ async def entrypoint(ctx: JobContext):
         await asyncio.Event().wait()
     finally:
         diagnostic(f"Entrypoint cleanup: transcription_tasks={len(tasks)}")
-        for task in tasks.values():
-            task.cancel()
-        await asyncio.gather(*tasks.values(), return_exceptions=True)
+        for _, track_stopped, _ in tracks.values():
+            track_stopped.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 if __name__ == "__main__":

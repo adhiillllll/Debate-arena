@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRoomContext } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
 
@@ -91,17 +91,39 @@ function isSafeHttpUrl(url: string): boolean {
 }
 
 export function LiveTranscriptPanel({
-  initialTranscripts = [],
+  initialUtterances,
   participants = [],
   audience = false,
 }: {
-  initialTranscripts?: LiveTranscriptItem[];
+  initialUtterances: LiveTranscriptItem[];
   participants?: RoomParticipantSummary[];
   audience?: boolean;
 }) {
   const room = useRoomContext();
-  const [transcripts, setTranscripts] =
-    useState<LiveTranscriptItem[]>(initialTranscripts);
+  const [liveUtterances, setLiveUtterances] = useState<LiveTranscriptItem[]>([]);
+  const transcripts = useMemo(() => {
+    const byId = new Map<string, LiveTranscriptItem>();
+    const withoutId = new Map<string, LiveTranscriptItem>();
+    const identified = new Set<string>();
+    for (const item of [...initialUtterances, ...liveUtterances]) {
+      const fingerprint = JSON.stringify([
+        item.participantId ?? item.participantIdentity,
+        Date.parse(item.timestamp) || item.timestamp,
+        item.text,
+      ]);
+      const id = item.transcriptId || item.id;
+      if (id) {
+        byId.set(id, item);
+        identified.add(fingerprint);
+        withoutId.delete(fingerprint);
+      } else if (!identified.has(fingerprint)) {
+        withoutId.set(fingerprint, item);
+      }
+    }
+    return [...byId.values(), ...withoutId.values()].sort(
+      (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)
+    );
+  }, [initialUtterances, liveUtterances]);
 
   useEffect(() => {
     const handleDataReceived = (
@@ -126,7 +148,7 @@ export function LiveTranscriptPanel({
           return;
         }
 
-        setTranscripts(previous => [...previous, message]);
+        setLiveUtterances(previous => [...previous, message]);
       } catch (error) {
         console.error("Failed to parse transcript:", error);
       }

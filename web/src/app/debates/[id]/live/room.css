@@ -83,11 +83,10 @@ html.dark .arena-room {
 .arena-room .dock,.arena-room .brief,.arena-room .popover {z-index:5;background:var(--room-overlay);box-shadow:0 8px 32px var(--room-shadow)}
 .arena-room .dock,.arena-room .brief {position:fixed;left:50%;transform:translateX(-50%);bottom:16px;border:1px solid var(--room-border);border-radius:18px;padding:10px;display:flex;gap:7px;width:max-content;max-width:95vw}
 .arena-room .brief {bottom:80px;display:block;width:min(480px,94vw);max-height:65vh;overflow:auto;padding:18px}
-.arena-room .invite {position:relative}
-.arena-room .popover {position:absolute;top:110%;right:0;width:min(300px,88vw);max-height:65vh;overflow:auto}
+.arena-room .popover {position:absolute;top:calc(100% + .5rem);right:0;width:440px;max-width:92vw;max-height:min(65vh,36rem);overflow:auto}
 .arena-room .popover button {margin-top:6px}
 .arena-room input {background:var(--room-input);border:1px solid var(--room-border);padding:6px;border-radius:8px;max-width:100%}
-@media(max-width:800px){.arena-room .workspace,.arena-room .moderator .workspace,.arena-room .debater .workspace{grid-template-columns:1fr}.arena-room .debater aside{grid-column:auto;grid-row:auto}.arena-room .popover{position:fixed;top:100%;right:0}.arena-room .command{justify-content:flex-start}}
+@media(max-width:800px){.arena-room .workspace,.arena-room .moderator .workspace,.arena-room .debater .workspace{grid-template-columns:1fr}.arena-room .debater aside{grid-column:auto;grid-row:auto}.arena-room .command{justify-content:flex-start}}
 .arena-room .timeline article { padding:clamp(14px,1.5vw,22px) }
 .arena-room .audience h2,.arena-room .debater .timeline h2 { font-size:1.18rem; font-weight:600 }
 .arena-room .speaker-columns article,.arena-room .speaker-cards article { min-width:0 }
@@ -95,3 +94,49 @@ html.dark .arena-room {
 .arena-room form input { min-width:0;flex:1 }
 .arena-room :focus-visible { outline:2px solid var(--room-accent);outline-offset:3px }
 @media(min-width:801px){.arena-room .workspace > section.glass,.arena-room aside {max-height:72vh;overflow:auto;scrollbar-width:thin}.arena-room .debater .speaker-cards article{min-height:138px}}
+
+.arena-room .connection-card {
+  display:flex; align-items:center; gap:.75rem; border-radius:999px; font-weight:650;
+}
+.arena-room .connection-spinner {
+  width:1rem; height:1rem; flex-shrink:0; border:2px solid var(--room-border);
+  border-top-color:var(--room-accent); border-radius:50%; animation:room-connect-spin .8s linear infinite;
+}
+@keyframes room-connect-spin { to { transform:rotate(1turn); } }
+@media (prefers-reduced-motion:reduce) { .arena-room .connection-spinner { animation:none; } }
+
+.arena-room .invite-peer { padding:.65rem; }
+.arena-room .invite-peer-row { display:flex; align-items:center; gap:clamp(.25rem,1.5vw,.55rem); white-space:nowrap; }
+.arena-room .invite-peer-avatar {
+  display:grid; place-items:center; flex:none; width:1.8rem; height:1.8rem;
+  border-radius:50%; background:var(--room-control); font-weight:700;
+}
+.arena-room .invite-peer-name { min-width:0; flex:1; }
+.arena-room .invite-peer-name strong,.arena-room .invite-peer-name span { display:block; overflow:hidden; text-overflow:ellipsis; }
+.arena-room .invite-peer-name span,.arena-room .invite-offline { color:var(--room-muted); }
+.arena-room .invite-peer-name span { font-size:.72rem; }
+.arena-room .invite-peer-actions { display:flex; gap:.25rem; flex:none; }
+.arena-room .invite-peer-actions button,.arena-room .invite-peer-row small { margin:0; border-radius:999px; font-size:.7rem; }
+
+.arena-room .timer-capsule {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  gap:clamp(.5rem,2vw,1.5rem); max-width:32rem; margin:0 auto; padding:.75rem;
+  border:1px solid var(--room-border); border-radius:999px; background:var(--room-subtle);
+}
+.arena-room .timer-capsule > button {
+  display:grid; place-items:center; width:2.6rem; height:2.6rem; padding:0;
+  border-radius:50%; font-size:1.25rem;
+}
+.arena-room .timer-display { text-align:center; min-width:0; }
+.arena-room .timer-display .clock { display:block; font-size:clamp(1.8rem,5vw,2.75rem); line-height:1.1; }
+.arena-room .timer-display progress {
+  appearance:none; overflow:hidden; border:0; border-radius:999px; margin:.5rem 0 0;
+  background:var(--room-control); box-shadow:0 0 8px color-mix(in srgb, var(--room-accent) 38%, transparent);
+}
+.arena-room .timer-display progress::-webkit-progress-bar { background:var(--room-control); }
+.arena-room .timer-display progress::-webkit-progress-value { background:var(--room-accent); }
+.arena-room .timer-display progress::-moz-progress-bar { background:var(--room-accent); }
+.arena-room .timer-navigation { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:.5rem; margin:1rem 0; }
+.arena-room .timer-navigation .stages { margin:0; padding:.25rem; gap:.25rem; border-radius:999px; background:var(--room-subtle); }
+.arena-room .timer-navigation button { border-radius:999px; }
+.arena-room .timer-navigation li[aria-current] button { background:var(--room-accent); color:#05131A; }

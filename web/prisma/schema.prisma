@@ -179,6 +179,7 @@ model DebateRound {
   title           String
   type            DebateRoundType   @default(CUSTOM)
   durationSeconds Int               @default(120)
+  pausedRemainingSeconds Int?
   status          DebateRoundStatus @default(PENDING)
   instructions    String?
   startedAt       DateTime?         @db.Timestamptz(6)

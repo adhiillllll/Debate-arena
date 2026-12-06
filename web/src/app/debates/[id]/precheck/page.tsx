@@ -366,12 +366,11 @@ function DebatePrecheckContent({
                       Curated Reference Evidence Library
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-300">
-                      Sources indexed into pgvector (768d) for live RAG claim
-                      verification and precheck grounding.
+                      Add sources to ground live fact-checks. You can start the debate immediately without uploading documents.
                     </p>
                   </div>
                   <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                    {evidenceSources.length} Linked
+                    Optional · Curated Grounding
                   </span>
                 </div>
 

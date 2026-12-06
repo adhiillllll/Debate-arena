@@ -5,13 +5,24 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LiveKitRoom, RoomAudioRenderer, useRoomContext, useParticipants, useSpeakingParticipants, useLocalParticipant } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
+import { FiChevronDown } from "react-icons/fi";
 import { LiveTranscriptPanel, LiveFactCheckPanel, type LiveTranscriptItem, type LiveFactCheckItem, type RoomParticipantSummary } from "@/components/live-debate-panels";
 import ThemeToggle from "@/components/theme-toggle";
 import "./room.css";
 
+const MIC_DEVICE_KEY = "debate-arena-mic-device";
+
+function savedMicDevice() {
+  try {
+    return window.localStorage.getItem(MIC_DEVICE_KEY) || "default";
+  } catch {
+    return "default";
+  }
+}
+
 type Role = RoomParticipantSummary["role"];
 type Connection = { token: string; serverUrl: string; participant: { id: string; displayName: string; role: Role; canPublish: boolean } };
-type Round = { id: string; roundNumber: number; title: string; durationSeconds: number; startedAt: string | null; endedAt: string | null };
+type Round = { id: string; roundNumber: number; title: string; durationSeconds: number; startedAt: string | null; endedAt: string | null; pausedRemainingSeconds: number | null };
 type DebateComment = { id: string; displayName: string; content: string; stance: string | null; createdAt: string };
 type Snapshot = {
   debate: { title: string; topic: string; coreSummary: string | null; description: string | null; category: string | null; status: string; durationMinutes: number; maxDebaters: number; audienceCommentsEnabled: boolean };
@@ -24,6 +35,7 @@ type Peer = {
   id: string;
   name: string;
   username: string;
+  status: "online" | "offline";
   debateParticipantStatus: "APPROVED" | "INVITED" | "PENDING" | "REJECTED" | null;
   debateRole: Role | null;
 };
@@ -39,9 +51,18 @@ function clock(seconds: number) {
   return [Math.floor(value / 60), value % 60].map(n => String(n).padStart(2, "0")).join(":");
 }
 
+function RoomConnectionStatus({ error }: { error?: string }) {
+  return <main className="arena-room flex min-h-screen items-center justify-center p-6">
+    <div className="glass connection-card" role={error ? "alert" : "status"}>
+      {!error && <span className="connection-spinner" aria-hidden="true" />}
+      <span>{error || "Connecting to debate room..."}</span>
+    </div>
+  </main>;
+}
+
 export default function Page({ params }: { params: Promise<{ id: string }> }) {
   return (
-    <Suspense fallback={<main className="arena-room">Loading live debate room…</main>}>
+    <Suspense fallback={<RoomConnectionStatus />}>
       <LiveDebateContent params={params} />
     </Suspense>
   );
@@ -52,12 +73,13 @@ function LiveDebateContent({ params }: { params: Promise<{ id: string }> }) {
   return <RoomEntry key={id} id={id} />;
 }
 function RoomEntry({ id }: { id: string }) {
-  const [entry, setEntry] = useState<{ connection: Connection; initial: Snapshot }>();
+  const [entry, setEntry] = useState<{ connection: Connection; initial: Snapshot; audio: false | { deviceId: string } }>();
   const [error, setError] = useState("");
   const connect = useCallback(async () => {
     const connection = await request<Connection>("/api/livekit-token", "POST", { debateId: id });
     const initial = await request<Snapshot>(`/api/debates/${id}/live`);
-    return { connection, initial };
+    const audio = connection.participant.canPublish ? { deviceId: savedMicDevice() } : false as const;
+    return { connection, initial, audio };
   }, [id]);
   const initialRequest = useRef<ReturnType<typeof connect> | null>(null);
   useEffect(() => {
@@ -67,16 +89,16 @@ function RoomEntry({ id }: { id: string }) {
     return () => { active = false; };
   }, [connect]);
   const renew = useCallback(async () => setEntry(await connect()), [connect]);
-  return <main className="arena-room">{entry ? <LiveKitRoom key={entry.connection.token} token={entry.connection.token} serverUrl={entry.connection.serverUrl}
-    audio={entry.connection.participant.canPublish} video={false} onError={e => setError(message(e))}>
+  if (!entry) return <RoomConnectionStatus error={error} />;
+  return <main className="arena-room"><LiveKitRoom key={entry.connection.token} token={entry.connection.token} serverUrl={entry.connection.serverUrl}
+    audio={entry.audio} video={false} onError={e => setError(message(e))}>
     <Workspace id={id} {...entry} renew={renew} />
-  </LiveKitRoom> : <p>Connecting to debate room…</p>}{error && <p role="alert">{error}</p>}</main>;
+  </LiveKitRoom>{error && <p role="alert">{error}</p>}</main>;
 }
 
 function Workspace({ id, connection, initial, renew }: { id: string; connection: Connection; initial: Snapshot; renew: () => Promise<void> }) {
   const room = useRoomContext(), router = useRouter();
   const connected = useParticipants(), speakers = useSpeakingParticipants();
-  const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
   const [snapshot, setSnapshot] = useState(initial);
   const [votes, setVotes] = useState<Votes>({ tally: [], myVoteParticipantId: null });
   const [now, setNow] = useState(Date.now);
@@ -98,7 +120,11 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
   const speakingIds = new Set(speakers.map(p => p.identity));
   const compactStage = assignedDebaters.length > 2;
   const round = rounds.find(r => r.startedAt && !r.endedAt);
-  const remaining = round?.startedAt ? round.durationSeconds - (now - Date.parse(round.startedAt)) / 1000 : 0;
+  const paused = round?.pausedRemainingSeconds != null;
+  const remaining = round?.pausedRemainingSeconds ??
+    (round?.startedAt ? round.durationSeconds - Math.max(0, now - Date.parse(round.startedAt)) / 1000 : 0);
+  const roundLabel = round ? `Round ${round.roundNumber} of ${rounds.length} · ${round.title}` : "Round timer";
+  const roundControlsDisabled = busy || debate.status === "ENDED" || debate.status === "CANCELLED";
   const generation = useRef(0);
   const sync = useCallback(async () => {
     const seq = ++generation.current;
@@ -122,7 +148,13 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
   }, [room, sync]);
   async function action(body: object, voting = false) {
     setBusy(true); setError("");
-    try { await request(base + (voting ? "/vote" : "/live"), voting ? "POST" : "PATCH", body); await sync(); }
+    try {
+      const { rounds: updatedRounds } = await request<{ rounds?: Round[] }>(
+        base + (voting ? "/vote" : "/live"), voting ? "POST" : "PATCH", body
+      );
+      if (updatedRounds) setSnapshot(current => ({ ...current, rounds: updatedRounds }));
+      await sync();
+    }
     catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
   async function postComment() {
@@ -141,10 +173,10 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
     }
   }
   async function leave() { await room.disconnect(); router.replace(audience ? "/debates/discover" : "/debates"); }
-  const progress = <progress max={round?.durationSeconds || 1} value={round ? Math.min(round.durationSeconds, Math.max(0, round.durationSeconds - remaining)) : 0} />;
+  const progress = <progress aria-label="Round elapsed time" max={round?.durationSeconds || 1} value={round ? Math.min(round.durationSeconds, Math.max(0, round.durationSeconds - remaining)) : 0} />;
   const stages = <ol className="stages">{rounds.map(r => <li key={r.id} aria-current={round?.id === r.id ? "step" : undefined}>
-    {mod ? <button disabled={busy || debate.status === "ENDED"} onClick={() => action({ action: "start_round", roundId: r.id })}>{r.roundNumber}. {r.title}</button> : <>{r.roundNumber}. {r.title} <time>{clock(r.durationSeconds)}</time></>}</li>)}</ol>;
-  const transcript = <LiveTranscriptPanel initialTranscripts={initial.transcripts} participants={assignedDebaters} audience={audience} />;
+    {mod ? <button disabled={roundControlsDisabled} title={r.title} onClick={() => action({ action: "start_round", roundId: r.id })}>{r.roundNumber}. {["Opening", "Main", "Rebuttal", "Closing"][r.roundNumber - 1] ?? r.title}</button> : <>{r.roundNumber}. {r.title} <time>{clock(r.durationSeconds)}</time></>}</li>)}</ol>;
+  const transcript = <LiveTranscriptPanel initialUtterances={snapshot.transcripts} participants={assignedDebaters} audience={audience} />;
   const votesById = new Map(votes.tally.map(candidate => [candidate.participantId, candidate.votes]));
   const totalVotes = assignedDebaters.reduce((total, debater) => total + (votesById.get(debater.id) ?? 0), 0);
   const poll = <section className="glass"><header><h2>{audience ? "Audience Poll · Cast Your Vote" : "Audience Pulse & Live Poll"}</h2><small>{totalVotes} votes</small></header>
@@ -177,8 +209,23 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
     {error && <p role="alert">{error}</p>}
     <div className="workspace"><div className="glass round">
       {audience && <><h1>{debate.title}</h1><p>{debate.coreSummary || debate.description || debate.topic}</p></>}
-      <header><h2>{round ? "Round " + round.roundNumber + " · " + round.title : "Round timer"}</h2><b className="clock">{round ? clock(remaining) : "––:––"}</b></header>{progress}
-      {mod && <><footer><button disabled={busy || !round} onClick={() => action({ action: "reset_round_timer" })}>Restart Timer</button><button disabled={busy || debate.status === "ENDED"} onClick={() => action({ action: "next_round" })}>Next Round →</button>
+      {mod ? <>
+        <div className="timer-capsule">
+          <button type="button" aria-label={paused ? "Resume timer" : "Pause timer"} title={paused ? "Resume timer" : "Pause timer"}
+            disabled={roundControlsDisabled || !round} onClick={() => action({ action: paused ? "RESUME" : "PAUSE", roundId: round?.id })}>{paused ? "▶" : "⏸"}</button>
+          <div className="timer-display">
+            <h2>{roundLabel}</h2>
+            <b className="clock">{round ? clock(remaining) : "––:––"}</b>
+            {progress}
+          </div>
+          <button type="button" aria-label="Restart timer" title="Restart timer" disabled={roundControlsDisabled || !round}
+            onClick={() => action({ action: "RESTART", roundId: round?.id })}>↻</button>
+        </div>
+        <div className="timer-navigation">{stages}
+          <button type="button" className="cream" disabled={roundControlsDisabled || (!!round && !rounds.some(r => r.roundNumber > round.roundNumber && !r.endedAt))}
+            onClick={() => action({ action: "NEXT_ROUND", roundId: round?.id })}>Next Round →</button>
+        </div>
+        <footer>
         {participants.map(p => {
           const peer = connectedById.get(p.id);
           return <small key={p.id}>
@@ -186,7 +233,8 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
             {peer && p.role !== "AUDIENCE" && (peer.isMicrophoneEnabled ? " · Mic on " : " · Muted ")}
             {p.role !== "MODERATOR" && <button className="ml-1" disabled={busy} onClick={() => action({ participantId: p.id, role: p.role === "DEBATER" ? "AUDIENCE" : "DEBATER" })}>{p.role === "DEBATER" ? "Set Audience" : "Make Debater"}</button>}
           </small>;
-        })}</footer>{stages}</>}
+        })}</footer>
+      </> : <><header><h2>{roundLabel}{paused && " · Paused"}</h2><b className="clock">{round ? clock(remaining) : "––:––"}</b></header>{progress}</>}
     </div>
     {me.role === "DEBATER" && <section aria-label="Debater stage" className={`speaker-cards ${compactStage ? "grid-cols-2! lg:grid-cols-3! max-h-[35vh] overflow-y-auto p-1" : "grid-cols-1! sm:grid-cols-2! p-1"}`}>
       {assignedDebaters.map((debater, index) => {
@@ -205,8 +253,105 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
     {brief && <section className="glass brief" role="dialog" aria-label="Topic brief and sources"><header><h2>{debate.title}</h2><button onClick={() => setBrief(false)}>Close</button></header><p>{debate.coreSummary || debate.description || debate.topic}</p>
       {initial.sources.map(source => /^https?:\/\//i.test(source.url) && <a className="source" key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.title}</a>)}</section>}
     <nav className="dock" aria-label="Room controls">{audience ? <><button onClick={async () => { try { if (!sound) await room.startAudio(); setSound(!sound); } catch(e) { setError(message(e)); } }}>Sound {sound ? "On" : "Off"}</button><button onClick={() => input.current?.focus()}>Comment</button></> :
-      <><button onClick={() => localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled).catch(e => setError(message(e)))}>Mic {isMicrophoneEnabled ? "On" : "Off"}</button><button onClick={() => setBrief(!brief)}>{mod ? "Topic Brief & Sources" : "Topic Brief"}</button></>}
+      <>{me.canPublish && <MicrophoneControls onError={setError} />}<button onClick={() => setBrief(!brief)}>{mod ? "Topic Brief & Sources" : "Topic Brief"}</button></>}
       <button className="danger" onClick={leave}>Leave</button></nav></div>;
+}
+
+function MicrophoneControls({ onError }: { onError: (error: string) => void }) {
+  const room = useRoomContext();
+  const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceId, setDeviceId] = useState(savedMicDevice);
+  const [busy, setBusy] = useState(false);
+  const [level, setLevel] = useState(0);
+  const selectedDevice = devices.length && !devices.some(device => device.deviceId === deviceId)
+    ? "default"
+    : deviceId;
+
+  useEffect(() => {
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.enumerateDevices) return;
+    let active = true;
+    let revision = 0;
+    async function refreshDevices() {
+      const request = ++revision;
+      try {
+        const available = await mediaDevices.enumerateDevices();
+        if (active && request === revision) {
+          setDevices(available.filter(device => device.kind === "audioinput" && device.deviceId));
+        }
+      } catch (error) {
+        if (active && request === revision) onError(message(error));
+      }
+    }
+    void refreshDevices();
+    mediaDevices.addEventListener("devicechange", refreshDevices);
+    return () => {
+      active = false;
+      mediaDevices.removeEventListener("devicechange", refreshDevices);
+    };
+  }, [isMicrophoneEnabled, onError]);
+
+  useEffect(() => {
+    if (!isMicrophoneEnabled) return;
+    const timer = setInterval(() => setLevel(localParticipant.audioLevel), 100);
+    return () => clearInterval(timer);
+  }, [isMicrophoneEnabled, localParticipant]);
+
+  async function switchDevice(nextDevice: string) {
+    setBusy(true);
+    onError("");
+    try {
+      if (!await room.switchActiveDevice("audioinput", nextDevice)) {
+        throw new Error("Could not switch microphones.");
+      }
+      setDeviceId(nextDevice);
+      try {
+        window.localStorage.setItem(MIC_DEVICE_KEY, nextDevice);
+      } catch {
+        // Device selection still applies when storage is disabled.
+      }
+    } catch (error) {
+      onError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleMic() {
+    setBusy(true);
+    onError("");
+    try {
+      await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled, { deviceId: selectedDevice });
+      setLevel(0);
+    } catch (error) {
+      onError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-1">
+      <button type="button" aria-pressed={isMicrophoneEnabled} disabled={busy} onClick={toggleMic}>
+        Mic {isMicrophoneEnabled ? "On" : "Off"}
+        {isMicrophoneEnabled && <span aria-hidden="true" className="ml-2 inline-block h-1.5 w-8 overflow-hidden rounded-full bg-emerald-950/20 align-middle">
+          <span className="block h-full origin-left bg-emerald-600 transition-transform duration-100" style={{ transform: `scaleX(${Math.min(1, Math.max(0, level))})` }} />
+        </span>}
+      </button>
+      <label className="relative grid min-h-8 min-w-8 place-items-center rounded-lg bg-black/10 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-current">
+        <FiChevronDown aria-hidden="true" />
+        <select aria-label="Microphone device" disabled={busy} value={selectedDevice} onChange={event => void switchDevice(event.target.value)}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0">
+          <option value="default">Default microphone</option>
+          {selectedDevice !== "default" && !devices.some(device => device.deviceId === selectedDevice) &&
+            <option value={selectedDevice}>Saved microphone</option>}
+          {devices.filter(device => device.deviceId !== "default").map((device, index) =>
+            <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${index + 1}`}</option>)}
+        </select>
+      </label>
+    </div>
+  );
 }
 
 function Invite({ id }: { id: string }) {
@@ -222,7 +367,7 @@ function Invite({ id }: { id: string }) {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    const params = new URLSearchParams({ accepted: "true", debateId: id, q: query });
+    const params = new URLSearchParams({ friendsOnly: "true", debateId: id, q: query });
     const timer = setTimeout(async () => {
       try {
         const { peers } = await request<{ peers: Peer[] }>(`/api/friends?${params}`);
@@ -281,14 +426,20 @@ function Invite({ id }: { id: string }) {
         const statusLabel = peer.debateParticipantStatus === "APPROVED" ? "In Roster"
           : peer.debateParticipantStatus === "INVITED" ? "Invited"
           : peer.debateParticipantStatus === "PENDING" ? "Pending" : null;
-        return <article key={peer.id}>
-          <strong>{peer.name}</strong> <small>{peer.username}</small>
-          {statusLabel
-            ? <p>{statusLabel}{peer.debateRole && ` · ${peer.debateRole}`}</p>
-            : <footer>
-              <button disabled={!!invitingId} onClick={() => invite(peer, "DEBATER")}>Invite as Debater</button>
-              <button disabled={!!invitingId} onClick={() => invite(peer, "AUDIENCE")}>Invite as Voter</button>
-            </footer>}
+        return <article key={peer.id} className="invite-peer">
+          <div className="invite-peer-row">
+            <span className="invite-peer-avatar" aria-hidden="true">{peer.name.slice(0, 1).toUpperCase()}</span>
+            <div className="invite-peer-name" title={`${peer.name} (${peer.username})`}>
+              <strong>{peer.name}</strong><span>{peer.username}</span>
+            </div>
+            <small className={peer.status === "online" ? "status" : "invite-offline"}>{peer.status === "online" ? "Online" : "Offline"}</small>
+            {statusLabel
+              ? <small title={peer.debateRole ?? undefined}>{statusLabel}</small>
+              : <div className="invite-peer-actions">
+                <button disabled={!!invitingId} onClick={() => invite(peer, "DEBATER")}>Debater</button>
+                <button disabled={!!invitingId} onClick={() => invite(peer, "AUDIENCE")}>Audience</button>
+              </div>}
+          </div>
           {(invitingId === peer.id || peerFeedback[peer.id]) && <p role="status">{invitingId === peer.id ? "Sending invitation…" : peerFeedback[peer.id]}</p>}
         </article>;
       })}

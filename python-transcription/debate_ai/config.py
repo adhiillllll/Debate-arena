@@ -62,6 +62,8 @@ TRANSCRIPTION_API_VERSION = "v1beta"
 TRANSCRIPTION_LANGUAGE_CODES: list[str] = ["en-IN", "ml-IN"]
 TRANSCRIPTION_FRAME_MS = 100
 TRANSCRIPTION_SILENCE_MS = 1200
+TRANSCRIPTION_DRAIN_TIMEOUT_S = 3.0
+TRANSCRIPTION_SPEECH_RMS_THRESHOLD = 0.008
 
 # ---------------------------------------------------------------------------
 # Fact-check pipeline thresholds

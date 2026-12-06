@@ -10,8 +10,8 @@ from debate_ai.config import (
     MIN_TRANSCRIPT_WORDS,
     SIMILARITY_THRESHOLD,
 )
-from debate_ai.db.connection import get_connection
-from debate_ai.schemas.fact_check import Verdict
+from debate_ai.db.evidence_repo import match_evidence_chunks
+from debate_ai.schemas.fact_check import FactCheckResult, Verdict
 from debate_ai.services.claim_extractor import extract_factual_claims
 from debate_ai.services.embedding_service import generate_embedding
 from debate_ai.services.fact_verifier import verify_claim
@@ -21,55 +21,16 @@ def search_evidence(
     claim: str,
     match_count: int = MATCH_COUNT,
     similarity_threshold: float = SIMILARITY_THRESHOLD,
+    debate_id: str | None = None,
 ) -> list[dict]:
-    """Embed a claim and retrieve matching evidence chunks with source metadata."""
+    """Embed once and prefer relevant chunks from the debate's own sources."""
     vector = generate_embedding(claim, "FACT_VERIFICATION")
     vector_str = f"[{','.join(map(str, vector))}]"
-
-    conn = get_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    ec.id,
-                    ec."sourceId",
-                    ec.content,
-                    ec."chunkIndex",
-                    (1 - (ec.embedding <=> %s::vector(768)))::double precision AS similarity,
-                    s.title,
-                    s.url
-                FROM public.evidence_chunks ec
-                JOIN public.evidence_sources s ON s.id = ec."sourceId"
-                WHERE ec.embedding IS NOT NULL
-                  AND 1 - (ec.embedding <=> %s::vector(768)) >= %s
-                ORDER BY ec.embedding <=> %s::vector(768)
-                LIMIT %s;
-                """,
-                (
-                    vector_str,
-                    vector_str,
-                    similarity_threshold,
-                    vector_str,
-                    match_count,
-                ),
-            )
-            rows = cur.fetchall()
-
-        return [
-            {
-                "chunkId": str(row[0]),
-                "sourceId": str(row[1]),
-                "content": row[2],
-                "chunkIndex": row[3],
-                "similarity": round(float(row[4]), 4),
-                "title": row[5],
-                "url": row[6],
-            }
-            for row in rows
-        ]
-    finally:
-        conn.close()
+    if debate_id:
+        linked = match_evidence_chunks(vector_str, match_count, similarity_threshold, debate_id)
+        if linked:
+            return linked
+    return match_evidence_chunks(vector_str, match_count, similarity_threshold)
 
 
 def process_transcript(
@@ -77,6 +38,7 @@ def process_transcript(
     speaker_identity: str,
     timestamp: str | None = None,
     debate_context: str | None = None,
+    debate_id: str | None = None,
 ) -> list[dict]:
     """
     Run the full fact-checking pipeline on a finalized transcript segment.
@@ -106,34 +68,18 @@ def process_transcript(
         if not claim.is_verifiable:
             continue
 
-        evidence_matches = search_evidence(claim.normalized_claim)
-
-        if not evidence_matches:
-            fact_check_payloads.append(
-                {
-                    "type": "fact_check",
-                    "participantIdentity": speaker_identity,
-                    "timestamp": event_timestamp,
-                    "originalText": claim.original_text,
-                    "normalizedClaim": claim.normalized_claim,
-                    "verdict": Verdict.INSUFFICIENT_EVIDENCE.value,
-                    "confidence": 0.0,
-                    "modelName": active_model,
-                    "explanation": (
-                        "No sufficiently relevant evidence was found in the curated "
-                        "evidence library to verify this claim."
-                    ),
-                    "sources": [],
-                    "uncertaintyNote": "No relevant sources were available for this claim.",
-                }
-            )
-            continue
-
+        evidence_matches = search_evidence(claim.normalized_claim, debate_id=debate_id)
         chunk_texts = [match["content"] for match in evidence_matches]
         verification = verify_claim(claim.normalized_claim, chunk_texts)
-
-        if not verification:
-            continue
+        if verification is None:
+            if evidence_matches:
+                continue
+            verification = FactCheckResult(
+                verdict=Verdict.INSUFFICIENT_EVIDENCE,
+                confidence=0.0,
+                explanation="No matching reference sources were found and model verification was unavailable.",
+                uncertainty_note="This claim could not be verified.",
+            )
 
         fact_check_payloads.append(
             {

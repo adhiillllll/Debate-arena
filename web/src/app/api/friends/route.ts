@@ -21,7 +21,8 @@ export async function GET(request: NextRequest) {
     }
 
     const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
-    const acceptedOnly = request.nextUrl.searchParams.get("accepted") === "true";
+    const friendsOnly = request.nextUrl.searchParams.get("friendsOnly") === "true";
+    const acceptedOnly = friendsOnly || request.nextUrl.searchParams.get("accepted") === "true";
     const debateId = request.nextUrl.searchParams.get("debateId")?.trim().toLowerCase();
     if (debateId !== undefined) {
       if (!UUID_REGEX.test(debateId)) {
@@ -141,6 +142,9 @@ export async function GET(request: NextRequest) {
 
     // Sort co-debaters first, then active users, then total debates
     peers.sort((a, b) => {
+      if (friendsOnly && a.status !== b.status) {
+        return a.status === "online" ? -1 : 1;
+      }
       if (b.sharedDebates !== a.sharedDebates) {
         return b.sharedDebates - a.sharedDebates;
       }
