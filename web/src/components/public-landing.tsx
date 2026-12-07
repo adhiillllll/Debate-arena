@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import OpposayLogo from "@/components/opposay-logo";
 import { FiActivity, FiArrowRight, FiArrowUpRight, FiCheckCircle, FiClock, FiFileText, FiHeadphones, FiMic, FiUsers } from "react-icons/fi";
 
 const views = {
@@ -119,10 +120,9 @@ export default function PublicLanding() {
     <div className="flex min-h-dvh flex-col justify-between bg-[#F7F7F5] px-6 py-5 font-sans text-[#141413] [color-scheme:light] sm:px-10 lg:h-dvh lg:overflow-hidden">
       <header className="mx-auto grid w-full max-w-[1440px] shrink-0 grid-cols-[1fr_auto] items-center gap-y-3 md:grid-cols-[1fr_auto_1fr]">
         <Link href="/" className="flex w-fit items-center gap-2.5 text-lg font-semibold tracking-tight">
-          <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-[#18181B] text-[11px] font-bold tracking-tight text-white">DA</span>
-          Debate Arena
+          <OpposayLogo variant="full" />
         </Link>
-        <nav aria-label="Explore Debate Arena" className="col-span-2 row-start-2 flex flex-wrap items-center justify-center gap-x-4 text-sm sm:gap-x-7 md:col-span-1 md:col-start-2 md:row-start-1">
+        <nav aria-label="Explore Opposay" className="col-span-2 row-start-2 flex flex-wrap items-center justify-center gap-x-4 text-sm sm:gap-x-7 md:col-span-1 md:col-start-2 md:row-start-1">
           {tabs.map(tab => (
             <button key={tab} type="button" onClick={() => setActive(tab)} aria-controls="arena-preview" aria-pressed={active === tab}
               className="cursor-pointer border-b border-transparent py-1.5 text-stone-600 hover:text-black aria-pressed:border-stone-900 aria-pressed:text-stone-950">
@@ -140,11 +140,11 @@ export default function PublicLanding() {
             Structured debates for clearer truth.
           </h1>
           <p className="mx-auto mt-3 max-w-xl text-pretty text-sm text-[#57534E] sm:text-base">
-            Debate Arena brings timed multi-round debates, live bilingual transcription, and grounded AI fact-checking — all in one structured space.
+            Opposay brings timed multi-round debates, live bilingual transcription, and grounded AI fact-checking — all in one structured space.
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <Link className={primary} href="/signup">Get started free <FiArrowRight aria-hidden="true" /></Link>
-            <Link className="rounded-full border border-stone-900/12 bg-white px-5 py-2.5 text-sm font-medium text-[#141413] hover:border-stone-400" href="/login">Sign in to arena</Link>
+            <Link className="rounded-full border border-stone-900/12 bg-white px-5 py-2.5 text-sm font-medium text-[#141413] hover:border-stone-400" href="/login">Sign in to Opposay</Link>
           </div>
         </section>
 

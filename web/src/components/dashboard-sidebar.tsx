@@ -1,24 +1,48 @@
 "use client";
 
 import Link from "next/link";
+import OpposayLogo from "@/components/opposay-logo";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
-import { FiHome, FiPlusCircle, FiCompass, FiMessageSquare, FiUsers, FiMail, FiUser, FiMenu, FiX } from "react-icons/fi";
-import SignOutButton from "@/components/auth/signout-button";
-import ThemeToggle from "@/components/theme-toggle";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { FiHome, FiCompass, FiMessageSquare, FiUsers, FiMail, FiMenu, FiX, FiFileText, FiSettings, FiMoreHorizontal } from "react-icons/fi";
+import { publicUsername, safeFullName } from "@/lib/arena-identity";
 
 const navigation = [
   { name: "Dashboard", href: "/", icon: FiHome },
-  { name: "Create Debate", href: "/debates/create", icon: FiPlusCircle },
-  { name: "Discover Debates", href: "/debates/discover", icon: FiCompass },
-  { name: "My Debates", href: "/debates", icon: FiMessageSquare },
+  { name: "Discover", href: "/debates/discover", icon: FiCompass },
+  { name: "My debates", href: "/debates", icon: FiMessageSquare },
+  { name: "Reports", href: "/reports", icon: FiFileText },
   { name: "Friends", href: "/friends", icon: FiUsers },
   { name: "Invitations", href: "/invitations", icon: FiMail },
-  { name: "Profile", href: "/profile", icon: FiUser },
 ];
+
+export const SidebarAccount = createContext<{ name: string; pending: number } | null>(null);
 
 export default function DashboardSidebar() {
   const pathname = usePathname();
+  const supplied = useContext(SidebarAccount);
+  const [account, setAccount] = useState<{ name: string; pending: number } | null>(null);
+  useEffect(() => {
+    if (supplied) return;
+    const controller = new AbortController();
+    async function refresh() {
+      const options = { signal: controller.signal, cache: "no-store" as const };
+      const [profile, inbox] = await Promise.all([fetch("/api/profile", options), fetch("/api/invitations", options)]);
+      if (!profile.ok || !inbox.ok) return;
+      const [{ profile: user }, { invitations }] = await Promise.all([profile.json(), inbox.json()]);
+      const handle = publicUsername(user.username);
+      if (!controller.signal.aborted) setAccount({
+        name: handle ? `@${handle}` : safeFullName(user.displayName) ?? "Arena member",
+        pending: invitations.filter((invite: { status: string }) => invite.status === "pending").length,
+      });
+    }
+    const load = () => { void refresh().catch(() => {}); };
+    load();
+    window.addEventListener("focus", load);
+    return () => { controller.abort(); window.removeEventListener("focus", load); };
+  }, [pathname, supplied]);
+  const name = (supplied ?? account)?.name ?? "Arena member";
+  const pending = (supplied ?? account)?.pending ?? 0;
   const drawer = useRef<HTMLDialogElement>(null);
   const closeDrawer = () => drawer.current?.close();
 
@@ -34,35 +58,50 @@ export default function DashboardSidebar() {
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
   const brand = (
-    <Link href="/" className="shell-brand" onClick={closeDrawer}>
-      <span className="shell-emblem">DA</span>
-      <span>Debate Arena
-        <span className="block text-[9px] font-semibold uppercase tracking-[.16em] opacity-75">Speak. Challenge. Prove.</span>
-      </span>
+    <Link href="/" className="inline-flex w-fit text-[#141413] dark:text-[#F8F5EC]" onClick={closeDrawer}>
+      <OpposayLogo variant="full" showTagline />
     </Link>
   );
   const controls = (
     <>
-      <nav aria-label="Dashboard navigation" className="shell-nav">
-        {navigation.map(({ name, href, icon: Icon }) => (
-          <Link key={href} href={href} onClick={closeDrawer}
-            aria-current={activeHref === href ? "page" : undefined}
-            className={href === "/debates/create" ? "shell-link shell-create" : "shell-link"}>
-            <Icon size={18} aria-hidden="true" />{name}
-            {href === "/debates/create" && <span className="ml-auto" aria-hidden="true">→</span>}
-          </Link>
+      <nav aria-label="Dashboard navigation" className="my-6 grid gap-5">
+        {[{ title: "Workspace", items: navigation.slice(0, 4) }, { title: "Community", items: navigation.slice(4) }].map(group => (
+          <div key={group.title} className="grid gap-1">
+          <h2 className="mb-1 px-3 text-[11px] font-semibold tracking-wider uppercase opacity-55">{group.title}</h2>
+          {group.items.map(({ name, href, icon: Icon }) => {
+            const active = pathname.endsWith("/report") ? href === "/reports" : activeHref === href;
+            return <Link key={name} href={href} onClick={closeDrawer}
+            aria-current={active ? "page" : undefined}
+            className="relative flex min-h-10 items-center gap-3 rounded-lg px-4 text-sm font-medium hover:bg-current/5 aria-[current=page]:bg-current/10">
+            {active && <span aria-hidden="true" className="absolute left-0 h-5 w-1 rounded-full bg-[#D9AD60]" />}
+            <Icon size={17} aria-hidden="true" />{name}
+            {href === "/invitations" && pending > 0 && <span className="ml-auto rounded-full bg-[#D9AD60]/25 px-2 text-xs">{pending}</span>}
+          </Link>;
+          })}
+          </div>
         ))}
       </nav>
-      <div className="shell-controls">
-        <ThemeToggle />
-        <SignOutButton />
+      <div className="mt-auto pt-4">
+        <Link href="/settings" onClick={closeDrawer} aria-current={pathname === "/settings" ? "page" : undefined}
+          className="relative mb-2 flex items-center gap-3 rounded-lg px-4 py-2 text-sm font-medium hover:bg-current/5 aria-[current=page]:bg-current/10">
+          {pathname === "/settings" && <span className="absolute left-0 h-5 w-1 rounded-full bg-[#D9AD60]" />}
+          <FiSettings aria-hidden="true" />Settings
+        </Link>
+        <hr className="border-[var(--shell-border)]" />
+        <Link href="/profile" onClick={closeDrawer} aria-current={pathname === "/profile" ? "page" : undefined}
+          className="relative mt-2 flex items-center gap-3 rounded-lg p-2.5 hover:bg-current/5 aria-[current=page]:bg-current/10">
+          {pathname === "/profile" && <span className="absolute left-0 h-5 w-1 rounded-full bg-[#D9AD60]" />}
+          <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-[#D9AD60]/25 font-bold">{name.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
+          <span className="min-w-0"><strong className="block truncate text-sm">{name}</strong><small className="opacity-70">My profile</small></span>
+          <FiMoreHorizontal className="ml-auto shrink-0" aria-hidden="true" />
+        </Link>
       </div>
     </>
   );
 
   return (
     <>
-      <aside className="shell-glass shell-rail">{brand}{controls}</aside>
+      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col self-start overflow-y-auto border-r border-[var(--shell-border)] bg-[var(--shell-surface)] p-4 backdrop-blur-md md:flex">{brand}{controls}</aside>
       <div className="shell-glass shell-mobile-bar">
         {brand}
         <button type="button" aria-label="Open navigation" aria-haspopup="dialog"

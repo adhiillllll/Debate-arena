@@ -6,7 +6,7 @@ import {
   requestPrecheckValidation,
   requestTopicBrief,
 } from "@/lib/ai-service";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { rateLimitRequest } from "@/lib/rate-limit";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -180,19 +180,6 @@ export async function POST(
       );
     }
 
-    const rl = checkRateLimit(`precheck:${user.id}`, 15, 5 * 60_000);
-    if (!rl.allowed) {
-      return NextResponse.json(
-        {
-          error: `Rate limit exceeded. Please wait ${rl.retryAfterSeconds}s before running another AI precheck or ingestion request.`,
-        },
-        {
-          status: 429,
-          headers: { "Retry-After": String(rl.retryAfterSeconds) },
-        }
-      );
-    }
-
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
@@ -219,6 +206,13 @@ export async function POST(
       debate.hostId === user.id || participant.role === "MODERATOR";
 
     const body = await request.json();
+    const action = body?.action;
+    const limited = action === "generate_brief"
+      ? rateLimitRequest(request, "brief", 10, user.id)
+      : action === "ingest_evidence"
+        ? rateLimitRequest(request, "evidence", 15, user.id)
+        : rateLimitRequest(request, "precheck", 15, user.id, 5 * 60_000);
+    if (limited) return limited;
 
     // Action 1: Generate or regenerate the Topic Brief
     if (body.action === "generate_brief") {

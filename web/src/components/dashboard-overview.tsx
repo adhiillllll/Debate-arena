@@ -1,533 +1,280 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { FiBell, FiFileText, FiMessageSquare, FiSearch, FiUsers } from "react-icons/fi";
+import { LuShieldCheck } from "react-icons/lu";
+import { SidebarAccount } from "@/components/dashboard-sidebar";
 
-type DbDebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED" | "CANCELLED";
-
-type ActiveUserDebate = {
+type DebateRow = { id: string; title: string; status: string; role: string };
+type PublicArenaRow = {
   id: string;
   title: string;
-  category: string | null;
-  status: DbDebateStatus;
-  visibility: "PUBLIC" | "PRIVATE";
-  durationMinutes: number;
-  coreSummary: string | null;
-  myRole: "MODERATOR" | "DEBATER" | "AUDIENCE";
-  participantCount: number;
-  claimsCount: number;
+  category: string;
+  status: string;
+  approvedCount: number;
+  maxDebaters: number;
 };
-
-type PublicPreviewDebate = {
-  id: string;
-  title: string;
-  category: string | null;
-  status: DbDebateStatus;
-  durationMinutes: number;
-  hostName: string;
-  coreSummary: string | null;
-  myRole: "MODERATOR" | "DEBATER" | "AUDIENCE" | null;
-  participantCount: number;
-  claimsCount: number;
-};
-
-type RecentReportItem = {
+type RecentClaimRow = {
   id: string;
   debateId: string;
-  title: string;
-  category: string | null;
-  summary: string;
-  generatedAt: string;
-  claimsCount: number;
-  votesCount: number;
+  verdict: string;
+  claimText: string;
+  debateTitle: string;
 };
-
-type DashboardData = {
-  user: {
-    id: string;
-    displayName: string;
-    username: string | null;
-  };
-  metrics: {
-    hostedCount: number;
-    participatedCount: number;
-    claimsCheckedCount: number;
-    reportsCount: number;
-    pendingInvitesCount: number;
-  };
-  activeUserDebates: ActiveUserDebate[];
-  publicDebates: PublicPreviewDebate[];
-  recentReports: RecentReportItem[];
+type Overview = {
+  upcoming: number;
+  completed: number;
+  friends: number;
+  debates: DebateRow[];
+  reports: { debateId: string; title: string; date: string }[];
+  publicDebates: PublicArenaRow[];
+  recentClaims: RecentClaimRow[];
 };
+const DashboardSnapshot = createContext<Overview | null>(null);
 
-function getStatusBadge(status: DbDebateStatus) {
-  if (status === "LIVE") {
+export function DashboardProvider({ overview, account, children }: {
+  overview: Overview; account: { name: string; pending: number }; children: ReactNode;
+}) {
+  return <SidebarAccount.Provider value={account}><DashboardSnapshot.Provider value={overview}>{children}</DashboardSnapshot.Provider></SidebarAccount.Provider>;
+}
+
+type Room = { id: string; title: string; category: string; role: string };
+type Metrics = { hosted: number; joined: number; claims: number; reports: number };
+
+const goldButton = "inline-flex shrink-0 items-center rounded-xl bg-[#D9AD60] px-4 py-2 text-sm font-semibold text-[#192F50] hover:bg-[#e6bd76]";
+const card = "shell-glass rounded-2xl! px-4 py-3 sm:px-5";
+const reportDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const utility = "relative grid size-10 shrink-0 place-items-center rounded-full border border-[var(--shell-border)] bg-[var(--shell-surface)] backdrop-blur-sm hover:border-[#D9AD60]";
+
+function getVerdictBadge(verdict: string) {
+  if (verdict === "SUPPORTED") {
     return {
-      label: "Live",
-      className:
-        "bg-[#E8EFED] text-[#5F9186] dark:bg-[#243F40] dark:text-[#9DC7BC]",
-      isLive: true,
+      label: "SUPPORTED",
+      className: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
     };
   }
-  if (status === "ENDED") {
+  if (verdict === "REFUTED") {
     return {
-      label: "Completed",
-      className:
-        "bg-[#EDE8F5] text-[#79649A] dark:bg-[#38324B] dark:text-[#C7B4E3]",
-      isLive: false,
+      label: "CONTRADICTED",
+      className: "bg-red-500/15 text-red-800 dark:text-red-200",
     };
   }
   return {
-    label: status === "SCHEDULED" ? "Scheduled" : "Upcoming",
-    className:
-      "bg-amber-50 text-amber-800 dark:bg-[#2B405C] dark:text-slate-200",
-    isLive: false,
+    label: "INSUFFICIENT EVIDENCE",
+    className: "bg-amber-500/15 text-amber-800 dark:text-amber-200",
   };
 }
+type PublicDebate = { id: string; title: string; topic: string; description: string | null; status: string; report: { id: string } | null };
 
-export default function DashboardOverview() {
-  const router = useRouter();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+function DashboardUtilities({ name, pending }: { name: string; pending: number }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<PublicDebate[] | null>(null);
   const [error, setError] = useState("");
+  const [searching, setSearching] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-
-    async function fetchDashboard() {
-      try {
-        const response = await fetch("/api/dashboard", { cache: "no-store" });
-        if (response.status === 401) {
-          router.replace("/login");
-          return;
-        }
-        const payload = await response.json();
-        if (!response.ok) {
-          throw new Error(payload.error ?? "Failed to load dashboard.");
-        }
-        if (active) {
-          setData(payload as DashboardData);
-          setLoading(false);
-        }
-      } catch (err) {
-        if (active) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Could not load dashboard data."
-          );
-          setLoading(false);
-        }
-      }
+  async function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const term = query.trim().toLowerCase();
+    if (!term || searching) return;
+    setSearching(true);
+    setMatches(null);
+    setError("");
+    try {
+      const response = await fetch("/api/debates");
+      if (!response.ok) throw new Error("Search unavailable.");
+      const { debates }: { debates: PublicDebate[] } = await response.json();
+      setMatches(debates.filter(debate =>
+        [debate.title, debate.topic, debate.description].some(value => value?.toLowerCase().includes(term))
+      ).slice(0, 5));
+    } catch {
+      setError("Search unavailable. Try again or browse public arenas.");
+    } finally {
+      setSearching(false);
     }
-
-    void fetchDashboard();
-
-    return () => {
-      active = false;
-    };
-  }, [router]);
-
-  const metrics = data?.metrics;
+  }
 
   return (
-    <div className="space-y-8">
-      {/* Welcome Header */}
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+    <div className="relative z-10 flex items-center justify-end gap-2">
+      {open && <form onSubmit={search} className="flex min-w-0 gap-2">
+        <input id="dashboard-search" type="search" autoFocus required maxLength={120} value={query} readOnly={searching}
+          onChange={event => { setQuery(event.target.value); setMatches(null); setError(""); }}
+          aria-label="Search public debates and topics" placeholder="Search debates"
+          className="w-full max-w-56 rounded-full border border-[var(--shell-border)] px-3 py-2 text-sm" />
+        <button type="submit" className="shrink-0 rounded-full border border-[var(--shell-border)] px-3 text-sm hover:bg-current/5 disabled:opacity-60" disabled={searching}>Search</button>
+      </form>}
+      <button type="button" aria-label={open ? "Close search" : "Open search"} aria-expanded={open}
+        className={utility} onClick={() => setOpen(!open)}><FiSearch aria-hidden="true" /></button>
+      <Link href="/invitations" aria-label={pending > 0 ? `Invitations, ${pending} pending` : "Invitations"} className={utility}>
+        <FiBell aria-hidden="true" />
+        {pending > 0 && <span className="absolute top-1 right-1 size-2 rounded-full bg-[#D9AD60]" aria-hidden="true" />}
+      </Link>
+      <Link href="/profile" aria-label="My profile" className={`${utility} text-sm font-bold`}>{name.replace(/^@/, "").slice(0, 1).toUpperCase()}</Link>
+      {open && (searching || error || matches) && <div className="absolute top-full right-0 mt-2 w-full max-w-sm rounded-2xl border border-[var(--shell-border)] bg-[var(--shell-field)] p-3 shadow-lg" aria-live="polite">
+        {searching ? <p>Searching…</p> : error ? <p>{error}</p> : matches?.length ?
+          <ul>{matches.map(debate => <li key={debate.id}>
+            <Link className="block rounded-lg p-2 text-sm hover:bg-current/5" href={`/debates/${debate.id}/${debate.status === "LIVE" ? "live" : debate.report ? "report" : "precheck"}`}>{debate.title}</Link>
+          </li>)}</ul> : <p>No matching public debates.</p>}
+        <Link href="/debates/discover" className="mt-2 inline-block text-sm underline">Browse public arenas</Link>
+      </div>}
+    </div>
+  );
+}
+
+export default function DashboardOverview({ live, upcoming, metrics }: {
+  live: Room | null; upcoming: Room[]; metrics: Metrics;
+}) {
+  const data = useContext(DashboardSnapshot);
+  const account = useContext(SidebarAccount);
+  if (!data || !account) return null;
+
+  const hasLive = Boolean(live);
+  const rowsPerCard = hasLive ? 2 : 3;
+
+  const stats = [
+    ["Debates hosted", metrics.hosted, FiMessageSquare],
+    ["Sessions joined", metrics.joined, FiUsers],
+    ["Claims checked", metrics.claims, LuShieldCheck],
+    ["Reports", metrics.reports, FiFileText],
+  ] as const;
+
+  return (
+    <div className="space-y-3.5">
+      <DashboardUtilities name={account.name} pending={account.pending} />
+      <header className="flex flex-wrap items-center justify-between gap-3 lg:flex-nowrap">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl lg:truncate" title={`Welcome back, ${account.name}.`}>Welcome back, {account.name}.</h1>
+          <p className="mt-1 text-sm opacity-75">Ready to challenge an idea today?</p>
+        </div>
+        <Link className={goldButton} href="/debates/create">+ Create debate</Link>
+      </header>
+
+      {live && <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D9AD60]/50 bg-[#D9AD60]/10 px-5 py-2.5 lg:flex-nowrap">
+        <div className="min-w-0">
+          <div className="mb-1.5 flex items-center gap-3 text-xs font-semibold">
+            <span className="text-emerald-800 dark:text-emerald-200">● LIVE NOW</span>
+            <span className="rounded-full border border-[var(--shell-border)] px-2 py-0.5">{live.role}</span>
+          </div>
+          <h2 className="text-xl font-bold lg:truncate" title={live.title}>{live.title}</h2>
+          <p className="text-sm opacity-75 lg:truncate" title={live.category}>{live.category}</p>
+        </div>
+        <Link className={goldButton} href={`/debates/${live.id}/live`}>Rejoin room →</Link>
+      </section>}
+      {!live && <section className={`${card} flex flex-wrap items-center justify-between gap-3`}>
         <div>
-          <p className="text-sm font-medium text-[#B58A42] dark:text-[#D9AD60]">
-            YOUR DEBATE SPACE
-          </p>
-
-          <h1 className="mt-2 text-3xl font-bold text-[#192F50] dark:text-[#F8F5EC]">
-            {loading
-              ? "Welcome back"
-              : `Welcome back, ${data?.user.username ? "@" + data.user.username : data?.user.displayName ?? "Debater"}`}
-          </h1>
-
-          <p className="mt-2 text-slate-500 dark:text-slate-300">
-            Moderate structured debates, inspect evidence-grounded claims, and
-            track community discussions.
-          </p>
+          <h2 className="text-lg font-bold">Ready for your next round?</h2>
+          {account.pending > 0 && <p className="text-sm opacity-75">{account.pending} pending invitation{account.pending === 1 ? "" : "s"}</p>}
         </div>
+        {account.pending > 0
+          ? <Link className={goldButton} href="/invitations">Review invitations →</Link>
+          : <div className="flex flex-wrap items-center gap-3">
+            <Link className={goldButton} href="/debates/create">Start a new debate →</Link>
+            <Link className="text-sm font-semibold hover:underline" href="/debates/discover">Browse public arenas</Link>
+          </div>}
+      </section>}
 
-        {metrics && metrics.pendingInvitesCount > 0 && (
-          <Link
-            href="/invitations"
-            className="inline-flex items-center gap-2 rounded-xl border border-[#D9AD60] bg-[#F3EBDD] px-4 py-2.5 text-sm font-semibold text-[#192F50] transition hover:bg-[#eadcc3] dark:bg-[#2B3543] dark:text-[#F8F5EC]"
-          >
-            <span className="h-2 w-2 rounded-full bg-[#B58A42]" />
-            {metrics.pendingInvitesCount} pending{" "}
-            {metrics.pendingInvitesCount === 1 ? "invitation" : "invitations"} →
-          </Link>
-        )}
-      </section>
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-        >
-          {error}
-        </div>
-      )}
-
-      {/* Real Activity Metrics */}
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          {
-            label: "Debates Hosted",
-            value: metrics?.hostedCount ?? 0,
-            href: "/debates",
-            hint: "Moderated rooms",
-          },
-          {
-            label: "Sessions Joined",
-            value: metrics?.participatedCount ?? 0,
-            href: "/debates",
-            hint: "Debater & audience",
-          },
-          {
-            label: "Claims Checked",
-            value: metrics?.claimsCheckedCount ?? 0,
-            href: "/debates",
-            hint: "AI evidence audits",
-          },
-          {
-            label: "Analytical Reports",
-            value: metrics?.reportsCount ?? 0,
-            href: "/debates",
-            hint: "Post-debate summaries",
-          },
-        ].map((stat) => (
-          <Link
-            key={stat.label}
-            href={stat.href}
-            className="shell-glass p-5 transition hover:border-[#D9AD60]"
-          >
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-300">
-              {stat.label}
-            </p>
-            <p className="mt-2 text-3xl font-bold text-[#192F50] dark:text-[#F8F5EC]">
-              {loading ? "—" : stat.value}
-            </p>
-            <p className="mt-1 text-xs text-[#B58A42] dark:text-[#D9AD60]">
-              {stat.hint}
-            </p>
-          </Link>
-        ))}
-      </section>
-
-      {/* Quick Actions */}
-      <section className="grid gap-4 md:grid-cols-2">
-        <Link
-          href="/debates/create"
-          className="shell-glass shell-feature p-6 transition"
-        >
-          <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#D9AD60] text-xl font-bold text-[#192F50]">
-            +
-          </div>
-
-          <h2 className="text-xl font-bold">Create a Debate</h2>
-
-          <p className="mt-2 text-sm opacity-85">
-            Generate an AI Topic Brief, run debater prechecks, and moderate a
-            live room.
-          </p>
-
-          <p className="mt-4 text-sm font-semibold">
-            Create debate →
-          </p>
-        </Link>
-
-        <Link
-          href="/debates/discover"
-          className="shell-glass p-6 transition hover:border-[#D9AD60]"
-        >
-          <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#E8EFED] text-xl text-[#5F9186] dark:bg-[#243F40] dark:text-[#9DC7BC]">
-            ◉
-          </div>
-
-          <h2 className="text-xl font-bold text-[#192F50] dark:text-[#F8F5EC]">
-            Discover Debates
-          </h2>
-
-          <p className="mt-2 text-sm text-slate-500 dark:text-slate-300">
-            Explore public debates, follow live fact-checks, and cast your
-            audience vote.
-          </p>
-
-          <p className="mt-4 text-sm font-semibold text-[#B58A42] dark:text-[#D9AD60]">
-            Explore debates →
-          </p>
-        </Link>
-      </section>
-
-      {/* Your Active & Upcoming Rooms */}
-      {!loading && data && data.activeUserDebates.length > 0 && (
-        <section>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-xl font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                Your Active & Upcoming Rooms
-              </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-300">
-                Jump directly back into precheck preparation or your live room.
-              </p>
-            </div>
-
-            <Link
-              href="/debates"
-              className="text-sm font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-            >
-              All my debates →
-            </Link>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            {data.activeUserDebates.map((room) => {
-              const badge = getStatusBadge(room.status);
-              return (
-                <article
-                  key={room.id}
-                  className="shell-glass flex flex-col justify-between p-5"
-                >
-                  <div>
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-medium text-[#9B7435] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                          {room.category ?? "General"}
-                        </span>
-                        <span className="rounded-full bg-[#192F50] px-2.5 py-0.5 text-[11px] font-semibold text-white dark:bg-[#304765]">
-                          {room.myRole}
-                        </span>
-                      </div>
-
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${badge.className}`}
-                      >
-                        {badge.isLive && (
-                          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                        )}
-                        {badge.label}
-                      </span>
-                    </div>
-
-                    <h3 className="text-lg font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                      {room.title}
-                    </h3>
-
-                    {room.coreSummary && (
-                      <p className="mt-1.5 line-clamp-2 text-sm text-slate-500 dark:text-slate-300">
-                        {room.coreSummary}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#E5DFD2] pt-4 dark:border-[#3B4C63]">
-                    <span className="text-xs text-slate-500 dark:text-slate-300">
-                      {room.participantCount} participants ·{" "}
-                      {room.durationMinutes}m
-                    </span>
-
-                    <div className="flex items-center gap-2">
-                      <Link
-                        href={`/debates/${room.id}/precheck`}
-                        className="rounded-lg border border-[#D8DDE5] px-3 py-1.5 text-xs font-semibold transition hover:bg-[#F8F5EC] dark:border-[#52637C] dark:hover:bg-[#304765]"
-                      >
-                        Precheck
-                      </Link>
-                      <Link
-                        href={`/debates/${room.id}/live`}
-                        className="rounded-lg bg-[#192F50] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30]"
-                      >
-                        {room.status === "LIVE" ? "Enter Live →" : "Open Room →"}
-                      </Link>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+      {/* Row 1: Upcoming debates + Recent reports */}
+      <div className="grid gap-3.5 lg:grid-cols-2">
+        <section className={card}>
+          <header className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">Upcoming debates</h2>
+            <Link className="text-sm hover:underline" href="/debates">View all →</Link>
+          </header>
+          {upcoming.length ? <ul className="mt-2 space-y-1.5">{upcoming.slice(0, rowsPerCard).map(room => (
+            <li key={room.id} className="flex items-center gap-3 rounded-xl bg-current/5 px-3 py-1.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#D9AD60]/20 font-bold" aria-hidden="true">{room.title.slice(0, 1).toUpperCase()}</span>
+              <div className="min-w-0 flex-1"><h3 className="truncate text-sm font-semibold" title={room.title}>{room.title}</h3>
+                <p className="truncate text-xs opacity-75">{room.category} · {room.role}</p></div>
+              <Link className="shrink-0 rounded-full border border-[var(--shell-border)] px-3 py-1 text-xs font-semibold hover:bg-current/5" href={`/debates/${room.id}/precheck`} aria-label={`Prepare for ${room.title}`}>Prepare →</Link>
+            </li>
+          ))}</ul> : <p className="mt-2 text-sm opacity-75">No upcoming debates.</p>}
         </section>
-      )}
 
-      {/* Public Debates Preview */}
-      <section>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-bold text-[#192F50] dark:text-[#F8F5EC]">
-              Public Debates
-            </h2>
+        <section className={card}>
+          <header className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">Recent reports</h2>
+            <Link href="/reports" className="text-sm hover:underline">All reports →</Link>
+          </header>
+          {data.reports.length ? <ul className="mt-2 space-y-1.5">{data.reports.slice(0, rowsPerCard).map(report => (
+            <li key={report.debateId}>
+              <Link href={`/debates/${report.debateId}/report`} className="flex items-center gap-3 rounded-xl bg-current/5 px-3 py-2 text-sm hover:bg-current/10">
+                <FiFileText className="shrink-0 text-[var(--shell-accent)]" aria-hidden="true" />
+                <strong className="min-w-0 flex-1 truncate" title={report.title}>{report.title}</strong>
+                <time className="shrink-0 text-xs opacity-75" dateTime={report.date}>{reportDate.format(new Date(report.date))}</time>
+                <span aria-hidden="true">→</span>
+              </Link>
+            </li>
+          ))}</ul> : <p className="mt-2 text-sm opacity-75">No completed reports yet.</p>}
+        </section>
+      </div>
 
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-300">
-              Explore live and upcoming community rooms.
-            </p>
-          </div>
+      {/* Row 2: Unified 4-icon stats bar */}
+      <dl className="shell-glass grid grid-cols-2 gap-y-2 divide-x divide-[var(--shell-border)] rounded-2xl! py-2 sm:grid-cols-4">
+        {stats.map(([label, value, Icon]) => <div key={label} className="flex flex-col px-3 sm:px-5">
+          <dt className="order-last text-xs opacity-75">{label}</dt>
+          <dd className="text-xl font-bold tabular-nums"><Icon size={18} aria-hidden="true" className="mb-1 text-[#B58A42] dark:text-[#D9AD60]" />{value}</dd>
+        </div>)}
+      </dl>
 
-          <Link
-            href="/debates/discover"
-            className="text-sm font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-          >
-            View all →
-          </Link>
-        </div>
-
-        {loading ? (
-          <div className="grid gap-4 xl:grid-cols-3">
-            {[1, 2, 3].map((n) => (
-              <div
-                key={n}
-                className="shell-glass animate-pulse p-5"
-              >
-                <div className="h-5 w-24 rounded-full bg-slate-200 dark:bg-[#304765]" />
-                <div className="mt-4 h-6 w-4/5 rounded bg-slate-200 dark:bg-[#304765]" />
-                <div className="mt-3 h-12 w-full rounded bg-slate-100 dark:bg-[#172940]" />
-              </div>
-            ))}
-          </div>
-        ) : data && data.publicDebates.length > 0 ? (
-          <div className="grid gap-4 xl:grid-cols-3">
-            {data.publicDebates.map((debate) => {
-              const badge = getStatusBadge(debate.status);
-              const destinationHref =
-                debate.status === "LIVE"
-                  ? `/debates/${debate.id}/live`
-                  : debate.status === "ENDED"
-                  ? `/debates/${debate.id}/report`
-                  : `/debates/${debate.id}/precheck`;
-              const actionLabel =
-                debate.status === "LIVE"
-                  ? "Join live room →"
-                  : debate.status === "ENDED"
-                  ? "View report →"
-                  : "View brief & precheck →";
-
-              return (
-                <article
-                  key={debate.id}
-                  className="shell-glass flex flex-col justify-between p-5 transition hover:border-[#D9AD60]"
-                >
-                  <div>
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                      <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-medium text-[#9B7435] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                        {debate.category ?? "General"}
-                      </span>
-
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${badge.className}`}
-                      >
-                        {badge.isLive && (
-                          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                        )}
-                        {badge.label}
-                      </span>
-                    </div>
-
-                    <h3 className="text-lg font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                      {debate.title}
-                    </h3>
-
-                    {debate.coreSummary && (
-                      <p className="mt-2 line-clamp-2 text-sm text-slate-500 dark:text-slate-300">
-                        {debate.coreSummary}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="mt-4">
-                    <p className="text-xs text-slate-500 dark:text-slate-300">
-                      Host: {debate.hostName} · {debate.participantCount}{" "}
-                      {debate.participantCount === 1
-                        ? "participant"
-                        : "participants"}
-                    </p>
-
-                    <Link
-                      href={destinationHref}
-                      className="mt-4 inline-block text-sm font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-                    >
-                      {actionLabel}
-                    </Link>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="shell-glass p-6 text-sm text-slate-500 dark:text-slate-300">
-            No public debates are open right now.{" "}
-            <Link
-              href="/debates/create"
-              className="font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-            >
-              Create the first debate →
-            </Link>
-          </div>
-        )}
-      </section>
-
-      {/* Recent Analytical Reports */}
-      {!loading && data && data.recentReports.length > 0 && (
-        <section>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-xl font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                Recent Analytical Reports
-              </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-300">
-                Neutral post-debate syntheses, evidence audits, and audience poll
-                summaries.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid gap-4 xl:grid-cols-3">
-            {data.recentReports.map((report) => (
-              <article
-                key={report.id}
-                className="shell-glass flex flex-col justify-between p-5 transition hover:border-[#D9AD60]"
-              >
-                <div>
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-medium text-[#9B7435] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                      {report.category ?? "General"}
-                    </span>
-                    <span className="text-xs text-slate-400">
-                      {new Date(report.generatedAt).toLocaleDateString("en-IN", {
-                        month: "short",
-                        day: "numeric",
-                      })}
+      {/* Row 3: Open Public Arenas + Recent Fact-Checked Claims */}
+      <div className="grid gap-3.5 lg:grid-cols-2">
+        <section className={card}>
+          <header className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">Open Public Arenas</h2>
+            <Link className="text-sm hover:underline" href="/debates/discover">Explore all →</Link>
+          </header>
+          {data.publicDebates.length ? <ul className="mt-2 space-y-1.5">{data.publicDebates.slice(0, rowsPerCard).map(arena => {
+            const isLive = arena.status === "LIVE";
+            return (
+              <li key={arena.id} className="flex items-center gap-2.5 rounded-xl bg-current/5 px-3 py-1.5">
+                <span className="hidden shrink-0 rounded-full bg-[#D9AD60]/20 px-2 py-0.5 text-[11px] font-semibold sm:inline-block">{arena.category}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <h3 className="truncate text-sm font-semibold" title={arena.title}>{arena.title}</h3>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide ${isLive ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200" : "bg-amber-500/15 text-amber-800 dark:text-amber-200"}`}>
+                      {isLive ? "LIVE" : "UPCOMING"}
                     </span>
                   </div>
-
-                  <h3 className="text-base font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                    {report.title}
-                  </h3>
-
-                  <p className="mt-2 line-clamp-3 text-xs leading-5 text-slate-600 dark:text-slate-300">
-                    {report.summary}
-                  </p>
+                  <p className="truncate text-xs opacity-70">{arena.category} · {arena.approvedCount}/{arena.maxDebaters} seats</p>
                 </div>
+                <Link className="shrink-0 rounded-full border border-[var(--shell-border)] px-3 py-1 text-xs font-semibold hover:bg-current/5" href={`/debates/${arena.id}/${isLive ? "live" : "precheck"}`}>
+                  Join →
+                </Link>
+              </li>
+            );
+          })}</ul> : <p className="mt-2 text-sm opacity-75">No open public arenas right now. <Link href="/debates/create" className="font-semibold underline">Host one →</Link></p>}
+        </section>
 
-                <div className="mt-4 flex items-center justify-between border-t border-[#E5DFD2] pt-3 dark:border-[#3B4C63]">
-                  <span className="text-xs text-slate-500 dark:text-slate-300">
-                    {report.claimsCount} claims · {report.votesCount} votes
+        <section className={card}>
+          <header className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">Recent Fact-Checked Claims</h2>
+            <Link className="text-sm hover:underline" href="/reports">All reports →</Link>
+          </header>
+          {data.recentClaims.length ? <ul className="mt-2 space-y-1.5">{data.recentClaims.slice(0, rowsPerCard).map(item => {
+            const badge = getVerdictBadge(item.verdict);
+            return (
+              <li key={item.id}>
+                <Link href={`/debates/${item.debateId}/report`} className="flex items-center gap-2.5 rounded-xl bg-current/5 px-3 py-1.5 text-sm hover:bg-current/10">
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide ${badge.className}`}>
+                    {badge.label}
                   </span>
-
-                  <Link
-                    href={`/debates/${report.debateId}/report`}
-                    className="text-xs font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-                  >
-                    Read report →
-                  </Link>
-                </div>
-              </article>
-            ))}
-          </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium" title={item.claimText}>{item.claimText}</p>
+                    <p className="truncate text-xs opacity-70">{item.debateTitle}</p>
+                  </div>
+                  <span className="shrink-0 text-xs opacity-75" aria-hidden="true">→</span>
+                </Link>
+              </li>
+            );
+          })}</ul> : <p className="mt-2 text-sm opacity-75">No fact-checked claims yet. <Link href="/debates/create" className="font-semibold underline">Run a live debate →</Link></p>}
         </section>
-      )}
+      </div>
     </div>
   );
 }

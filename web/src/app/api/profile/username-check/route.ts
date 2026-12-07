@@ -1,3 +1,4 @@
+import { rateLimitRequest } from "@/lib/rate-limit";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/lib/supabase/server";
@@ -7,10 +8,12 @@ import { usernameAvailable } from "@/lib/username-profile";
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const headers = { "Cache-Control": "private, no-store" };
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  const limited = rateLimitRequest(request, "username", 30, user?.id);
+  if (limited) return limited;
   let ownerId: string | undefined;
   if (params.get("scope") === "self") {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: "Sign in to continue." }, { status: 401, headers });
     ownerId = user.id;
     if (!params.has("username")) {

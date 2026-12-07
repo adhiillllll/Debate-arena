@@ -6,7 +6,7 @@ import {
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { rateLimitRequest } from "@/lib/rate-limit";
 import { arenaName, safeFullName } from "@/lib/arena-identity";
 
 const AGENT_NAME = "gemini-transcriber";
@@ -99,24 +99,14 @@ export async function POST(request: NextRequest) {
       data: { user },
       error: authError,
     } = await supabase.auth.getUser();
+    const limited = rateLimitRequest(request, "livekit-token", 20, user?.id);
+    if (limited) return limited;
+
 
     if (authError || !user) {
       return NextResponse.json(
         { error: "Authentication required to join a live room." },
         { status: 401 }
-      );
-    }
-
-    const rl = checkRateLimit(`livekit-token:${user.id}`, 20, 5 * 60_000);
-    if (!rl.allowed) {
-      return NextResponse.json(
-        {
-          error: `Too many room connection attempts. Try again in ${rl.retryAfterSeconds}s.`,
-        },
-        {
-          status: 429,
-          headers: { "Retry-After": String(rl.retryAfterSeconds) },
-        }
       );
     }
 

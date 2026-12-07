@@ -1,3 +1,4 @@
+import { rateLimitRequest } from "@/lib/rate-limit";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
@@ -5,6 +6,10 @@ import { isValidUsername, normalizeUsername, safeFullName, usernameHint } from "
 import { isUniqueConflict, usernameAvailable } from "@/lib/username-profile";
 
 export async function GET(request: Request) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  const limited = rateLimitRequest(request, "username", 30, user?.id);
+  if (limited) return limited;
   const username = normalizeUsername(new URL(request.url).searchParams.get("username"));
   if (!isValidUsername(username)) {
     return NextResponse.json({ available: false, error: usernameHint }, { status: 400 });
@@ -16,6 +21,8 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
+  const limited = rateLimitRequest(request, "username", 30, user?.id);
+  if (limited) return limited;
   if (!user) return NextResponse.json({ error: "Sign in to claim a username." }, { status: 401 });
 
   const body = await request.json().catch(() => null);

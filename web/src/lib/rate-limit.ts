@@ -1,59 +1,57 @@
-type RateEntry = {
-  timestamps: number[];
-};
+﻿import { isIP } from "node:net";
 
-const buckets = new Map<string, RateEntry>();
+type Bucket = { timestamps: number[]; expiresAt: number };
+const buckets = new Map<string, Bucket>();
+const maxBuckets = 10_000;
+let nextSweep = 0;
 
-export type RateLimitResult = {
-  allowed: boolean;
-  remaining: number;
-  retryAfterSeconds: number;
-};
-
-/**
- * In-memory sliding-window rate limiter per (userId + routeKey).
- * Caps memory footprint by pruning expired windows on access.
- */
-export function checkRateLimit(
-  key: string,
-  maxRequests: number,
-  windowMs: number
-): RateLimitResult {
-  const now = Date.now();
-  const windowStart = now - windowMs;
-
-  const entry = buckets.get(key) ?? { timestamps: [] };
-  entry.timestamps = entry.timestamps.filter((ts) => ts > windowStart);
-
-  if (entry.timestamps.length >= maxRequests) {
-    const oldest = entry.timestamps[0] ?? now;
-    const retryAfterSeconds = Math.max(
-      1,
-      Math.ceil((oldest + windowMs - now) / 1000)
-    );
-    buckets.set(key, entry);
-    return {
-      allowed: false,
-      remaining: 0,
-      retryAfterSeconds,
-    };
-  }
-
-  entry.timestamps.push(now);
-  buckets.set(key, entry);
-
-  // Opportunistic cleanup when map grows large
-  if (buckets.size > 2000) {
-    for (const [k, v] of buckets.entries()) {
-      if (v.timestamps.length === 0 || v.timestamps[v.timestamps.length - 1] <= windowStart) {
-        buckets.delete(k);
-      }
+function limit(key: string, maxRequests: number, windowMs: number) {
+  const now = performance.now();
+  if (now >= nextSweep) {
+    for (const [id, bucket] of buckets) {
+      if (bucket.expiresAt <= now) buckets.delete(id);
     }
+    nextSweep = now + 1_000;
   }
 
-  return {
-    allowed: true,
-    remaining: Math.max(0, maxRequests - entry.timestamps.length),
-    retryAfterSeconds: 0,
-  };
+  let bucket = buckets.get(key);
+  if (!bucket) {
+    // Keep active limits in place even when the process reaches its memory cap.
+    if (buckets.size >= maxBuckets) return { remaining: 0, retryAfter: 1 };
+    bucket = { timestamps: [], expiresAt: 0 };
+    buckets.set(key, bucket);
+  }
+
+  bucket.timestamps = bucket.timestamps.filter(timestamp => timestamp > now - windowMs);
+  if (bucket.timestamps.length >= maxRequests) {
+    return { remaining: 0, retryAfter: Math.ceil((bucket.timestamps[0] + windowMs - now) / 1_000) };
+  }
+
+  bucket.timestamps.push(now);
+  bucket.expiresAt = now + windowMs;
+  return { remaining: maxRequests - bucket.timestamps.length, retryAfter: 0 };
+}
+
+export function rateLimitRequest(
+  request: Request,
+  route: string,
+  maxRequests: number,
+  userId?: string,
+  windowMs = 60_000,
+) {
+  // The ingress must overwrite or append its observed peer address to this header.
+  const forwarded = request.headers.get("x-forwarded-for");
+  const ip = forwarded?.slice(forwarded.lastIndexOf(",") + 1).trim();
+  const identity = userId ? `user:${userId}` : `ip:${ip && isIP(ip) ? ip : "unknown"}`;
+  const { remaining, retryAfter } = limit(`${route}:${identity}`, maxRequests, windowMs);
+  if (!retryAfter) return null;
+
+  return Response.json({ error: `Too many requests. Try again in ${retryAfter}s.` }, {
+    status: 429,
+    headers: {
+      "Retry-After": String(retryAfter),
+      "X-RateLimit-Remaining": String(remaining),
+      "Cache-Control": "no-store",
+    },
+  });
 }

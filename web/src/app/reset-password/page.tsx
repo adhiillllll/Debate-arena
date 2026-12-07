@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import OpposayLogo from "@/components/opposay-logo";
 import { useRouter } from "next/navigation";
 import { FiEye, FiEyeOff } from "react-icons/fi";
 import { createClient } from "@/lib/supabase/client";
@@ -104,7 +105,7 @@ export default function ResetPasswordPage() {
     }
 
     setSuccessMessage(
-      "Your password has been updated successfully. Redirecting to Debate Arena..."
+      "Your password has been updated successfully. Redirecting to Opposay..."
     );
     setLoading(false);
 
@@ -117,7 +118,7 @@ export default function ResetPasswordPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#F7F7F5] p-4 text-slate-900 [color-scheme:light]">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <Link href="/" className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-700 hover:text-slate-900"><span aria-hidden="true" className="grid size-7 place-items-center rounded-full bg-[#18181B] text-[10px] text-white">DA</span>Debate Arena</Link>
+        <Link href="/" className="mb-6 inline-flex text-[#141413]"><OpposayLogo variant="full" /></Link>
         {checkingSession ? (
           <div className="py-4 text-center">
             <h1 className="mb-2 text-2xl font-bold text-slate-900">Reset password</h1>
@@ -152,7 +153,7 @@ export default function ResetPasswordPage() {
           <div>
             <h1 className="mb-2 text-2xl font-bold text-slate-900">Set a new password</h1>
             <p className="mb-6 text-sm text-slate-600">
-              Enter your new password below to regain access to Debate Arena.
+              Enter your new password below to regain access to Opposay.
             </p>
 
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -251,7 +252,7 @@ export default function ResetPasswordPage() {
                   href="/"
                   className="mt-2 inline-block font-medium text-slate-800 underline"
                 >
-                  Continue to Debate Arena
+                  Continue to Opposay
                 </Link>
               </div>
             )}

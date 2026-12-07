@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import OpposayLogo from "@/components/opposay-logo";
 import { createClient } from "@/lib/supabase/client";
 
 function formatResetErrorMessage(error: {
@@ -61,11 +62,11 @@ export default function ForgotPasswordPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#F7F7F5] p-4 text-slate-900 [color-scheme:light]">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <Link href="/" className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-700 hover:text-slate-900"><span aria-hidden="true" className="grid size-7 place-items-center rounded-full bg-[#18181B] text-[10px] text-white">DA</span>Debate Arena</Link>
+        <Link href="/" className="mb-6 inline-flex text-[#141413]"><OpposayLogo variant="full" /></Link>
         <h1 className="mb-2 text-2xl font-bold text-slate-900">Reset your password</h1>
 
         <p className="mb-6 text-sm text-slate-600">
-          Enter the email address associated with your Debate Arena account and
+          Enter the email address associated with your Opposay account and
           we&apos;ll send you a reset link.
         </p>
 

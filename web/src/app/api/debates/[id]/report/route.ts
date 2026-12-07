@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { arenaName } from "@/lib/arena-identity";
 import { requestDebateReport } from "@/lib/ai-service";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { rateLimitRequest } from "@/lib/rate-limit";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -104,7 +104,7 @@ export async function GET(
 }
 
 export async function POST(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -119,24 +119,14 @@ export async function POST(
       data: { user },
       error: authError,
     } = await supabase.auth.getUser();
+    const limited = rateLimitRequest(request, "report", 10, user?.id);
+    if (limited) return limited;
+
 
     if (authError || !user) {
       return NextResponse.json(
         { error: "Authentication required." },
         { status: 401 }
-      );
-    }
-
-    const rl = checkRateLimit(`report:${user.id}`, 5, 10 * 60_000);
-    if (!rl.allowed) {
-      return NextResponse.json(
-        {
-          error: `Rate limit exceeded. Please wait ${rl.retryAfterSeconds}s before regenerating the report.`,
-        },
-        {
-          status: 429,
-          headers: { "Retry-After": String(rl.retryAfterSeconds) },
-        }
       );
     }
 

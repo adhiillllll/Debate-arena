@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
+import SignOutButton from "@/components/auth/signout-button";
 import { normalizeUsername, usernameHint, usernamePattern } from "@/lib/arena-identity";
 
 type ProfileData = {
@@ -172,7 +173,7 @@ export default function ProfilePage() {
       .slice(0, 2)
       .map((part) => part[0])
       .join("")
-      .toUpperCase() || "DA";
+      .toUpperCase() || "O";
 
   const statistics = [
     {
@@ -206,7 +207,10 @@ export default function ProfilePage() {
             <p className="text-sm font-medium text-[#B58A42] dark:text-[#D9AD60]">
               YOUR DEBATE IDENTITY
             </p>
-            <h1 className="mt-2 text-3xl font-bold">Profile</h1>
+            <div className="mt-2 flex items-center justify-between gap-4">
+              <h1 className="text-3xl font-bold">Profile</h1>
+              <SignOutButton />
+            </div>
             <p className="mt-2 text-slate-500 dark:text-slate-300">
               Your introduction to the arena, public handle, and verified debate
               activity.

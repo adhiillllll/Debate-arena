@@ -1,3 +1,4 @@
+import { rateLimitRequest } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/lib/supabase/server";
@@ -15,6 +16,9 @@ export async function POST(
   try {
     const supabase = await createClient();
     const { data: { user }, error } = await supabase.auth.getUser();
+    const limited = rateLimitRequest(request, "comments", 30, user?.id);
+    if (limited) return limited;
+
     if (error || !user) {
       return NextResponse.json({ error: "Sign in to comment." }, { status: 401 });
     }

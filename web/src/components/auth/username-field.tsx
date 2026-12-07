@@ -41,7 +41,7 @@ export default function UsernameField({ value, onChange, disabled, allowOwn = fa
   const invalid = Boolean(value && (!valid || current?.taken));
   return (
     <div>
-      <label htmlFor="arena-username" className="mb-1 block text-sm font-medium">Arena Username (@handle)</label>
+      <label htmlFor="arena-username" className="mb-1 block text-sm font-medium">Opposay Username (@handle)</label>
       <div className="relative">
         <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 flex items-center auth-muted">@</span>
         <input id="arena-username" autoComplete="username" autoCapitalize="none" spellCheck={false}

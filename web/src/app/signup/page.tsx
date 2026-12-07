@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
+import OpposayLogo from "@/components/opposay-logo";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isValidUsername, normalizeUsername } from "@/lib/arena-identity";
 import { FiEye, FiEyeOff } from "react-icons/fi";
@@ -13,7 +14,7 @@ export default function SignupPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#F7F7F5] p-4 text-slate-900 [color-scheme:light]">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <Link href="/" className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-700 hover:text-slate-900"><span aria-hidden="true" className="grid size-7 place-items-center rounded-full bg-[#18181B] text-[10px] text-white">DA</span>Debate Arena</Link>
+        <Link href="/" className="mb-6 inline-flex text-[#141413]"><OpposayLogo variant="full" /></Link>
         <Suspense fallback={<p role="status">Loading sign-up…</p>}>
           <SignupForm />
         </Suspense>
@@ -95,7 +96,7 @@ function SignupForm() {
 
   return (
     <>
-      <h1 className="mb-2 text-2xl font-bold text-slate-900">Create your Debate Arena account</h1>
+      <h1 className="mb-2 text-2xl font-bold text-slate-900">Create your Opposay account</h1>
       <p className="mb-6 text-sm text-slate-600">
         Sign up to participate in debates.
       </p>
