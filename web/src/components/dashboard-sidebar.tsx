@@ -58,7 +58,7 @@ export default function DashboardSidebar() {
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
   const brand = (
-    <Link href="/" className="inline-flex w-fit text-[#141413] dark:text-[#F8F5EC]" onClick={closeDrawer}>
+    <Link href="/" className="inline-flex min-w-0 max-w-full items-center text-[#141413] dark:text-[#F8F5EC]" onClick={closeDrawer}>
       <OpposayLogo variant="full" showTagline />
     </Link>
   );
@@ -102,9 +102,9 @@ export default function DashboardSidebar() {
   return (
     <>
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col self-start overflow-y-auto border-r border-[var(--shell-border)] bg-[var(--shell-surface)] p-4 backdrop-blur-md md:flex">{brand}{controls}</aside>
-      <div className="shell-glass shell-mobile-bar">
+      <div className="shell-glass shell-mobile-bar min-w-0 max-w-full overflow-hidden">
         {brand}
-        <button type="button" aria-label="Open navigation" aria-haspopup="dialog"
+        <button type="button" className="shrink-0" aria-label="Open navigation" aria-haspopup="dialog"
           onClick={() => drawer.current?.showModal()}><FiMenu aria-hidden="true" /></button>
       </div>
       <dialog ref={drawer} className="shell-drawer" aria-label="Dashboard navigation"

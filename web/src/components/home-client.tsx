@@ -1,4 +1,4 @@
-﻿import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardSidebar from "@/components/dashboard-sidebar";
 import DashboardOverview from "@/components/dashboard-overview";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/lib/supabase/server";
@@ -35,9 +35,9 @@ export default async function HomeClient() {
     };
   }
   return (
-    <div className="dashboard-shell flex min-h-dvh flex-col md:flex-row lg:h-dvh lg:overflow-hidden">
+    <div className="dashboard-shell flex min-h-dvh w-full max-w-full flex-col overflow-x-hidden md:flex-row xl:[@media(min-height:780px)]:h-dvh xl:[@media(min-height:780px)]:overflow-hidden">
       <DashboardSidebar />
-      <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 px-6 py-4 lg:h-dvh lg:overflow-hidden lg:py-5">
+      <main className="mx-auto min-w-0 w-full max-w-6xl flex-1 overflow-x-hidden px-4 py-4 sm:px-6 lg:px-8 xl:[@media(min-height:780px)]:h-dvh xl:[@media(min-height:780px)]:overflow-hidden">
         <DashboardOverview live={live && room(live)} upcoming={upcoming.map(room)} metrics={{ hosted, joined, claims, reports }} />
       </main>
     </div>
