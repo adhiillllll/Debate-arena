@@ -18,31 +18,62 @@ const navigation = [
 
 export const SidebarAccount = createContext<{ name: string; pending: number } | null>(null);
 
+export function useInvitationCount(enabled = true) {
+  const [pending, setPending] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    let revision = 0;
+    async function refresh() {
+      const current = ++revision;
+      try {
+        const response = await fetch("/api/invitations", { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) return;
+        const { incomingInvites, joinRequests } = await response.json();
+        if (!controller.signal.aborted && current === revision) {
+          setPending(incomingInvites.filter((invite: { status: string }) => invite.status === "pending").length + joinRequests.length);
+        }
+      } catch {
+        // Keep the last count until the next refresh.
+      }
+    }
+    void refresh();
+    const timer = setInterval(refresh, 10_000);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("invitations-changed", refresh);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("invitations-changed", refresh);
+    };
+  }, [enabled]);
+  return pending;
+}
+
 export default function DashboardSidebar() {
   const pathname = usePathname();
   const supplied = useContext(SidebarAccount);
-  const [account, setAccount] = useState<{ name: string; pending: number } | null>(null);
+  const [profileName, setProfileName] = useState<string | null>(null);
+  const fetchedPending = useInvitationCount(!supplied);
   useEffect(() => {
     if (supplied) return;
     const controller = new AbortController();
     async function refresh() {
       const options = { signal: controller.signal, cache: "no-store" as const };
-      const [profile, inbox] = await Promise.all([fetch("/api/profile", options), fetch("/api/invitations", options)]);
-      if (!profile.ok || !inbox.ok) return;
-      const [{ profile: user }, { invitations }] = await Promise.all([profile.json(), inbox.json()]);
+      const profile = await fetch("/api/profile", options);
+      if (!profile.ok) return;
+      const { profile: user } = await profile.json();
       const handle = publicUsername(user.username);
-      if (!controller.signal.aborted) setAccount({
-        name: handle ? `@${handle}` : safeFullName(user.displayName) ?? "Arena member",
-        pending: invitations.filter((invite: { status: string }) => invite.status === "pending").length,
-      });
+      if (!controller.signal.aborted) setProfileName(handle ? `@${handle}` : safeFullName(user.displayName));
     }
     const load = () => { void refresh().catch(() => {}); };
     load();
     window.addEventListener("focus", load);
     return () => { controller.abort(); window.removeEventListener("focus", load); };
   }, [pathname, supplied]);
-  const name = (supplied ?? account)?.name ?? "Arena member";
-  const pending = (supplied ?? account)?.pending ?? 0;
+  const name = supplied?.name ?? profileName ?? "Arena member";
+  const pending = supplied?.pending ?? fetchedPending;
   const drawer = useRef<HTMLDialogElement>(null);
   const closeDrawer = () => drawer.current?.close();
 

@@ -2,9 +2,11 @@ import { rateLimitRequest } from "@/lib/rate-limit";
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
-import { arenaName, publicUsername } from "@/lib/arena-identity";
+import { arenaName, publicUsername, safeFullName } from "@/lib/arena-identity";
+import { syncLiveParticipant } from "@/lib/live-participant";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OPEN_STATUSES = ["DRAFT", "SCHEDULED", "LIVE"] as const;
 
 function invitationConflict(status: string) {
   const error = status === "APPROVED"
@@ -29,10 +31,11 @@ export async function GET() {
       );
     }
 
-    const [records, hostedDebates] = await Promise.all([
+    const [records, hostedDebates, pendingRequests] = await Promise.all([
       prisma.debateParticipant.findMany({
         where: {
           userId: user.id,
+          status: { in: ["INVITED", "APPROVED", "REJECTED"] },
           debate: {
             hostId: { not: user.id },
             status: { not: "CANCELLED" },
@@ -69,9 +72,22 @@ export async function GET() {
           status: true,
         },
       }),
+      prisma.debateParticipant.findMany({
+        where: {
+          userId: { not: user.id },
+          role: "DEBATER",
+          status: "PENDING",
+          debate: { hostId: user.id, visibility: "PUBLIC", status: { in: [...OPEN_STATUSES] } },
+        },
+        orderBy: { createdAt: "asc" },
+        include: {
+          user: { select: { displayName: true, username: true } },
+          debate: { select: { title: true } },
+        },
+      }),
     ]);
 
-    const invitations = records.map((item) => {
+    const incomingInvites = records.map((item) => {
       const uiStatus =
         item.status === "APPROVED"
           ? "accepted"
@@ -96,7 +112,14 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ invitations, hostedDebates });
+    const joinRequests = pendingRequests.map((item) => ({
+      id: item.id,
+      debateId: item.debateId,
+      debateTitle: item.debate.title,
+      displayName: arenaName(item.user, "Participant"),
+    }));
+
+    return NextResponse.json({ incomingInvites, joinRequests, hostedDebates });
   } catch (error) {
     console.error("GET /api/invitations error:", error);
     return NextResponse.json(
@@ -126,6 +149,60 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json().catch(() => null);
     const debateId = typeof body?.debateId === "string" ? body.debateId.trim() : "";
+    if (body?.action === "request_join" || body?.action === "join_audience") {
+      if (!UUID_REGEX.test(debateId)) {
+        return NextResponse.json({ error: "Provide a valid debate ID." }, { status: 400 });
+      }
+      const requesting = body.action === "request_join";
+      return await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+        const debate = await tx.debate.findUnique({
+          where: { id: debateId },
+          select: { hostId: true, visibility: true, status: true },
+        });
+        if (!debate || debate.visibility !== "PUBLIC") {
+          return NextResponse.json({ error: "Public debate not found." }, { status: 404 });
+        }
+        if (!OPEN_STATUSES.some(status => status === debate.status)) {
+          return NextResponse.json({ error: "This debate is closed." }, { status: 409 });
+        }
+        if (debate.hostId === user.id) {
+          return NextResponse.json({ error: "You already moderate this debate." }, { status: 409 });
+        }
+
+        const seat = { debateId, userId: user.id };
+        const where = { debateId_userId: seat };
+        const existing = await tx.debateParticipant.findUnique({ where });
+        if (
+          existing?.status === "APPROVED" ||
+          (requesting && (existing?.status === "INVITED" || existing?.status === "PENDING"))
+        ) {
+          return NextResponse.json({ participant: existing });
+        }
+
+        if (!existing) {
+          const displayName =
+            safeFullName(user.user_metadata?.display_name) ??
+            safeFullName(user.user_metadata?.full_name) ??
+            "Participant";
+          await tx.user.upsert({
+            where: { id: user.id },
+            create: { id: user.id, displayName },
+            update: {},
+          });
+        }
+
+        const data = requesting
+          ? { role: "DEBATER", status: "PENDING", joinedAt: null } as const
+          : { role: "AUDIENCE", status: "APPROVED", joinedAt: new Date() } as const;
+        const participant = await tx.debateParticipant.upsert({
+          where,
+          create: { ...seat, ...data },
+          update: data,
+        });
+        return NextResponse.json({ participant }, { status: existing ? 200 : 201 });
+      });
+    }
     const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId.trim() : "";
     const targetUsername = typeof body?.targetUsername === "string"
       ? body.targetUsername.trim().replace(/^@+/, "")
@@ -223,19 +300,79 @@ export async function PATCH(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => null);
-    const invitationId = typeof body?.invitationId === "string" ? body.invitationId.trim() : "";
+    const id = body?.invitationId ?? body?.participantId;
+    const invitationId = typeof id === "string" ? id.trim() : "";
+    if (body?.decision !== undefined) {
+      const decision = body.decision;
+      if (!UUID_REGEX.test(invitationId) || !["ACCEPT_DEBATER", "MOVE_TO_AUDIENCE", "DECLINE"].includes(decision)) {
+        return NextResponse.json({ error: "Provide a valid join request ID and decision." }, { status: 400 });
+      }
+
+      const result = await prisma.$transaction(async tx => {
+        const hostRequest = {
+          id: invitationId,
+          userId: { not: user.id },
+          role: "DEBATER" as const,
+          debate: { hostId: user.id, visibility: "PUBLIC" as const, status: { in: [...OPEN_STATUSES] } },
+        };
+        const seat = await tx.debateParticipant.findFirst({
+          where: hostRequest,
+          select: { debateId: true },
+        });
+        if (!seat) {
+          return { response: NextResponse.json({ error: "Public debate join request not found." }, { status: 404 }) };
+        }
+
+        const { debateId } = seat;
+        const [debate] = await tx.$queryRaw<{ id: string; maxDebaters: number }[]>`
+          SELECT id, "maxDebaters" FROM debates WHERE id = ${debateId}::uuid FOR UPDATE
+        `;
+        const pending = debate && await tx.debateParticipant.findFirst({
+          where: { ...hostRequest, status: "PENDING" },
+          select: { id: true },
+        });
+        if (!pending) {
+          return { response: NextResponse.json({ error: "This join request is no longer pending." }, { status: 409 }) };
+        }
+        if (decision === "ACCEPT_DEBATER") {
+          const count = await tx.debateParticipant.count({
+            where: { debateId, role: "DEBATER", status: "APPROVED" },
+          });
+          if (count >= debate.maxDebaters) {
+            return { response: NextResponse.json({
+              error: `Debater seats are full (${count}/${debate.maxDebaters}). Move this user to Audience instead.`,
+            }, { status: 409 }) };
+          }
+        }
+
+        const role = decision === "MOVE_TO_AUDIENCE" ? "AUDIENCE" : "DEBATER";
+        const participant = await tx.debateParticipant.update({
+          where: { id: pending.id },
+          data: decision === "DECLINE"
+            ? { status: "REJECTED" }
+            : { role, status: "APPROVED", joinedAt: new Date() },
+        });
+        return { participant };
+      });
+      if (result.response) return result.response;
+      if (result.participant.status === "APPROVED") {
+        await syncLiveParticipant(result.participant.debateId, result.participant.id);
+      }
+      return NextResponse.json({ participant: result.participant });
+    }
+
     const action = body?.action ?? (body?.status === "accepted" ? "ACCEPT" : body?.status === "declined" ? "DECLINE" : null);
     if (!UUID_REGEX.test(invitationId) || (action !== "ACCEPT" && action !== "DECLINE")) {
       return NextResponse.json({ error: "Provide a valid invitation ID and ACCEPT or DECLINE action." }, { status: 400 });
     }
 
-    return await prisma.$transaction(async tx => {
+    const result = await prisma.$transaction(async tx => {
       const ownership = await tx.debateParticipant.findFirst({
         where: { id: invitationId, userId: user.id },
         select: { debateId: true },
       });
       if (!ownership) {
-        return NextResponse.json({ error: "Invitation not found." }, { status: 404 });
+        return { response: NextResponse.json({ error: "Invitation not found." }, { status: 404 }) };
       }
 
       const { debateId } = ownership;
@@ -249,13 +386,13 @@ export async function PATCH(request: NextRequest) {
         },
       });
       if (!invitation) {
-        return NextResponse.json({ error: "Invitation not found." }, { status: 404 });
+        return { response: NextResponse.json({ error: "Invitation not found." }, { status: 404 }) };
       }
-      if (invitation.status !== "INVITED" && invitation.status !== "PENDING") {
-        return NextResponse.json({ error: "This invitation is no longer pending." }, { status: 409 });
+      if (invitation.status !== "INVITED") {
+        return { response: NextResponse.json({ error: "This invitation is no longer pending." }, { status: 409 }) };
       }
-      if (invitation.debate.status !== "DRAFT" && invitation.debate.status !== "LIVE") {
-        return NextResponse.json({ error: "You can only respond to invitations for draft or live debates." }, { status: 400 });
+      if (!OPEN_STATUSES.some(status => status === invitation.debate.status)) {
+        return { response: NextResponse.json({ error: "This debate is closed to invitations." }, { status: 400 }) };
       }
 
       const accepted = action === "ACCEPT";
@@ -275,15 +412,21 @@ export async function PATCH(request: NextRequest) {
         data: { status, role: assignedRole, joinedAt: accepted ? new Date() : null },
       });
       if (!updated.count) {
-        return NextResponse.json({ error: "This invitation changed. Refresh and try again." }, { status: 409 });
+        return { response: NextResponse.json({ error: "This invitation changed. Refresh and try again." }, { status: 409 }) };
       }
-      return NextResponse.json({
+      return { invitation: {
         id: invitationId,
+        debateId,
         status,
         assignedRole,
         roleDowngraded: assignedRole !== invitation.role,
-      });
+      } };
     });
+    if (result.response) return result.response;
+    if (result.invitation.status === "APPROVED") {
+      await syncLiveParticipant(result.invitation.debateId, result.invitation.id);
+    }
+    return NextResponse.json(result.invitation);
   } catch (error) {
     console.error("PATCH /api/invitations error:", error);
     return NextResponse.json(

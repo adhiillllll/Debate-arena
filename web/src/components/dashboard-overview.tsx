@@ -1,11 +1,12 @@
 "use client";
 
-import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FiBell, FiFileText, FiMessageSquare, FiSearch, FiUsers } from "react-icons/fi";
 import { LuShieldCheck } from "react-icons/lu";
-import { SidebarAccount } from "@/components/dashboard-sidebar";
+import { SidebarAccount, useInvitationCount } from "@/components/dashboard-sidebar";
+import PublicDebateActions, { type DebateParticipation } from "@/components/public-debate-actions";
 
 type DebateRow = { id: string; title: string; status: string; role: string };
 type PublicArenaRow = {
@@ -15,6 +16,10 @@ type PublicArenaRow = {
   status: string;
   approvedCount: number;
   maxDebaters: number;
+};
+type PublicArena = Omit<PublicArenaRow, "approvedCount"> & {
+  myParticipation: DebateParticipation | null;
+  _count: { participants: number };
 };
 type RecentClaimRow = {
   id: string;
@@ -37,7 +42,8 @@ const DashboardSnapshot = createContext<Overview | null>(null);
 export function DashboardProvider({ overview, account, children }: {
   overview: Overview; account: { name: string; pending: number }; children: ReactNode;
 }) {
-  return <SidebarAccount.Provider value={account}><DashboardSnapshot.Provider value={overview}>{children}</DashboardSnapshot.Provider></SidebarAccount.Provider>;
+  const pending = useInvitationCount();
+  return <SidebarAccount.Provider value={{ name: account.name, pending }}><DashboardSnapshot.Provider value={overview}>{children}</DashboardSnapshot.Provider></SidebarAccount.Provider>;
 }
 
 type Room = { id: string; title: string; category: string; role: string };
@@ -55,6 +61,66 @@ const dockButton =
   "relative flex h-9 w-9 items-center justify-center rounded-full transition-all hover:bg-white hover:shadow-[0_2px_8px_rgba(15,23,42,0.12)] hover:ring-1 hover:ring-black/5 dark:hover:bg-white/15 dark:hover:ring-white/20";
 const dockActiveRing =
   "bg-white shadow-[0_2px_8px_rgba(15,23,42,0.12)] ring-1 ring-black/5 dark:bg-white/15 dark:ring-white/20";
+
+function OpenPublicArenas() {
+  const [arenas, setArenas] = useState<PublicArena[]>();
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let loading = false;
+    async function refresh() {
+      if (loading) return;
+      loading = true;
+      try {
+        const response = await fetch("/api/debates?scope=open", { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) throw new Error("Could not load open public arenas.");
+        const { debates } = await response.json();
+        if (!controller.signal.aborted) {
+          setArenas(debates);
+          setError("");
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Could not load open public arenas.");
+      } finally {
+        loading = false;
+      }
+    }
+    void refresh();
+    const timer = setInterval(refresh, 10_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+
+  return <section className={card}>
+    <header className="flex items-center justify-between gap-2">
+      <h2 className="min-w-0 truncate text-base font-bold">Open Public Arenas</h2>
+      <Link className="shrink-0 text-xs font-medium hover:underline" href="/debates/discover">Explore all →</Link>
+    </header>
+    {error && <p className="mt-2 text-sm" role="alert">{error}</p>}
+    {!arenas && !error && <p className="mt-2 text-sm opacity-75" role="status">Loading public arenas…</p>}
+    {arenas?.length === 0 && <p className="mt-2 text-sm opacity-75">No open public arenas right now. <Link href="/debates/create" className="font-semibold underline">Host one →</Link></p>}
+    {!!arenas?.length && <ul className="mt-2 space-y-1.5">
+      {arenas.slice(0, 2).map(arena => <li key={arena.id} className="flex min-w-0 flex-wrap items-center gap-2.5 rounded-xl bg-current/5 px-3 py-2">
+        <div className="min-w-0 flex-1 basis-36">
+          <div className="flex min-w-0 items-center gap-2">
+            <h3 className="min-w-0 truncate text-sm font-semibold" title={arena.title}>{arena.title}</h3>
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide ${arena.status === "LIVE" ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200" : "bg-amber-500/15 text-amber-800 dark:text-amber-200"}`}>
+              {arena.status === "LIVE" ? "LIVE" : "UPCOMING"}
+            </span>
+          </div>
+          <p className="truncate text-xs opacity-70">{arena.category ?? "General"} · {arena._count.participants}/{arena.maxDebaters} seats</p>
+        </div>
+        <PublicDebateActions id={arena.id} status={arena.status} participant={arena.myParticipation}
+          onChange={myParticipation => setArenas(current => current?.map(item => item.id === arena.id ? { ...item, myParticipation } : item))} />
+      </li>)}
+    </ul>}
+  </section>;
+}
 
 function getVerdictBadge(verdict: string) {
   if (verdict === "SUPPORTED") {
@@ -178,7 +244,7 @@ export default function DashboardOverview({ live, upcoming, metrics }: {
       {!live && <section className={`${card} flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`}>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-base font-bold">Ready for your next round?</h2>
-          {account.pending > 0 && <p className="text-xs opacity-75">{account.pending} pending invitation{account.pending === 1 ? "" : "s"}</p>}
+          {account.pending > 0 && <p className="text-xs opacity-75">{account.pending} invitation or join request{account.pending === 1 ? "" : "s"} to review</p>}
         </div>
         {account.pending > 0
           ? <Link className={`${goldButton} self-start sm:self-auto`} href="/invitations">Review invitations →</Link>
@@ -233,32 +299,7 @@ export default function DashboardOverview({ live, upcoming, metrics }: {
 
       {/* Row 3: Open Public Arenas + Recent Fact-Checked Claims */}
       <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-        <section className={card}>
-          <header className="flex items-center justify-between gap-2">
-            <h2 className="min-w-0 truncate text-base font-bold">Open Public Arenas</h2>
-            <Link className="shrink-0 text-xs font-medium hover:underline" href="/debates/discover">Explore all →</Link>
-          </header>
-          {data.publicDebates.length ? <ul className="mt-2 space-y-1.5">{data.publicDebates.slice(0, 2).map(arena => {
-            const isLive = arena.status === "LIVE";
-            return (
-              <li key={arena.id} className="flex min-w-0 w-full items-center gap-2.5 overflow-hidden rounded-xl bg-current/5 px-3 py-2">
-                <span className="hidden shrink-0 rounded-full bg-[#D9AD60]/20 px-2 py-0.5 text-[11px] font-semibold sm:inline-block">{arena.category}</span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <h3 className="min-w-0 flex-1 truncate text-sm font-semibold" title={arena.title}>{arena.title}</h3>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide ${isLive ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200" : "bg-amber-500/15 text-amber-800 dark:text-amber-200"}`}>
-                      {isLive ? "LIVE" : "UPCOMING"}
-                    </span>
-                  </div>
-                  <p className="truncate text-xs opacity-70">{arena.category} · {arena.approvedCount}/{arena.maxDebaters} seats</p>
-                </div>
-                <Link className="shrink-0 rounded-full border border-[var(--shell-border)] px-3 py-1 text-xs font-semibold hover:bg-current/5" href={`/debates/${arena.id}/${isLive ? "live" : "precheck"}`}>
-                  Join →
-                </Link>
-              </li>
-            );
-          })}</ul> : <p className="mt-2 text-sm opacity-75">No open public arenas right now. <Link href="/debates/create" className="font-semibold underline">Host one →</Link></p>}
-        </section>
+        <OpenPublicArenas />
 
         <section className={card}>
           <header className="flex items-center justify-between gap-2">

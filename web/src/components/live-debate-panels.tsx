@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRoomContext } from "@livekit/components-react";
-import { RoomEvent } from "livekit-client";
+import { RoomEvent, type RemoteParticipant } from "livekit-client";
 
 export type LiveTranscriptItem = {
   id?: string;
@@ -128,11 +128,11 @@ export function LiveTranscriptPanel({
   useEffect(() => {
     const handleDataReceived = (
       payload: Uint8Array,
-      _participant: unknown,
+      participant: RemoteParticipant | undefined,
       _kind: unknown,
       topic?: string
     ) => {
-      if (topic !== "debate-transcript") return;
+      if (topic !== "debate-transcript" || !participant?.isAgent) return;
 
       try {
         const decoded = new TextDecoder().decode(payload);
@@ -212,11 +212,11 @@ export function LiveFactCheckPanel({
   useEffect(() => {
     const handleDataReceived = (
       payload: Uint8Array,
-      _participant: unknown,
+      participant: RemoteParticipant | undefined,
       _kind: unknown,
       topic?: string
     ) => {
-      if (topic !== "debate-fact-check") return;
+      if (topic !== "debate-fact-check" || !participant?.isAgent) return;
 
       try {
         const decoded = new TextDecoder().decode(payload);

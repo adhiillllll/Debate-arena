@@ -121,9 +121,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     const debateId =
-      typeof body.debateId === "string" ? body.debateId.trim() : "";
+      typeof body?.debateId === "string" ? body.debateId.trim() : "";
 
     // Primary Step 10 Flow: Authenticated Debate Room bound to real Debate UUID
     if (debateId) {
@@ -134,103 +134,86 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const debate = await prisma.debate.findUnique({
-        where: { id: debateId },
-        include: {
-          participants: {
-            where: { userId: user.id },
-            take: 1,
-          },
-        },
-      });
-
-      if (!debate) {
-        return NextResponse.json(
-          { error: "Debate not found." },
-          { status: 404 }
-        );
-      }
-
-      if (debate.status === "CANCELLED") {
-        return NextResponse.json(
-          { error: "This debate has been cancelled." },
-          { status: 403 }
-        );
-      }
-
       const fallbackDisplayName =
         safeFullName(user.user_metadata?.display_name) ??
         safeFullName(user.user_metadata?.full_name) ??
         "Participant";
 
-      const profile = await prisma.user.upsert({
-        where: { id: user.id },
-        update: {},
-        create: {
-          id: user.id,
-          displayName: fallbackDisplayName,
-        },
-      });
-
-      let participant = debate.participants[0] ?? null;
-
-      if (!participant) {
-        if (debate.visibility === "PRIVATE" && debate.hostId !== user.id) {
-          return NextResponse.json(
-            { error: "You are not invited to this private debate." },
-            { status: 403 }
-          );
+      const seat = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+        const debate = await tx.debate.findUnique({
+          where: { id: debateId },
+          include: { participants: { where: { userId: user.id }, take: 1 } },
+        });
+        if (!debate) {
+          return { response: NextResponse.json({ error: "Debate not found." }, { status: 404 }) };
+        }
+        if (debate.status === "CANCELLED") {
+          return { response: NextResponse.json({ error: "This debate has been cancelled." }, { status: 403 }) };
         }
 
-        participant = await prisma.debateParticipant.create({
-          data: {
-            debateId: debate.id,
-            userId: user.id,
-            role: debate.hostId === user.id ? "MODERATOR" : "AUDIENCE",
-            status: "APPROVED",
-            joinedAt: new Date(),
-          },
-        });
-      } else if (participant.status === "REJECTED") {
-        return NextResponse.json(
-          { error: "Your participation in this debate was declined." },
-          { status: 403 }
-        );
-      } else if (!participant.joinedAt) {
-        participant = await prisma.debateParticipant.update({
-          where: { id: participant.id },
-          data: {
-            status:
-              participant.status === "PENDING" ? "APPROVED" : participant.status,
-            joinedAt: new Date(),
-          },
-        });
-      }
+        const isHost = debate.hostId === user.id;
+        let participant = debate.participants[0];
+        if (debate.visibility === "PRIVATE" && !isHost && participant?.status !== "APPROVED") {
+          const status = participant?.status;
+          const error = status === "REJECTED" ? "Your participation in this debate was declined."
+            : status === "PENDING" ? "Your debater seat is awaiting moderator approval."
+            : "Accept an invitation to join this private debate.";
+          return { response: NextResponse.json({
+            error,
+            participant: participant ? {
+              id: participant.id,
+              role: participant.role,
+              status: status === "REJECTED" ? "DECLINED" : status,
+              canPublish: false,
+            } : null,
+          }, { status: 403 }) };
+        }
 
-      if (participant.role === "DEBATER") {
-        const id = participant.id;
-        participant = await prisma.$transaction(async tx => {
-          await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debate.id}::uuid FOR UPDATE`;
-          const current = await tx.debateParticipant.findUniqueOrThrow({ where: { id } });
-          if (current.role !== "DEBATER") return current;
+        const profile = await tx.user.upsert({
+          where: { id: user.id },
+          update: {},
+          create: { id: user.id, displayName: fallbackDisplayName },
+        });
+
+        if (!participant) {
+          participant = await tx.debateParticipant.create({
+            data: {
+              debateId, userId: user.id, role: isHost ? "MODERATOR" : "AUDIENCE",
+              status: "APPROVED", joinedAt: new Date(),
+            },
+          });
+        }
+        if (participant.role === "DEBATER" && participant.status === "APPROVED") {
           const seats = await tx.debateParticipant.findMany({
             where: { debateId, role: "DEBATER", status: "APPROVED" },
             orderBy: [{ joinedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
             take: debate.maxDebaters, select: { id: true },
           });
-          if (seats.some(seat => seat.id === id)) return current;
-          return tx.debateParticipant.update({ where: { id }, data: { role: "AUDIENCE" } });
-        });
-      }
+          if (!seats.some(seat => seat.id === participant.id)) {
+            participant = await tx.debateParticipant.update({
+              where: { id: participant.id },
+              data: { role: "AUDIENCE" },
+            });
+          }
+        }
+        if (participant.status === "APPROVED" && !participant.joinedAt) {
+          participant = await tx.debateParticipant.update({
+            where: { id: participant.id },
+            data: { joinedAt: new Date() },
+          });
+        }
 
-      const displayName = arenaName(profile, fallbackDisplayName);
+        return { participant, roomName: debate.id, displayName: arenaName(profile, fallbackDisplayName) };
+      });
+      if (seat.response) return seat.response;
 
-      const canPublish =
-        participant.role === "MODERATOR" || participant.role === "DEBATER";
+      const { participant, displayName, roomName } = seat;
+      const role = participant.status === "APPROVED" ? participant.role : "AUDIENCE";
+      const canPublish = role === "MODERATOR" || role === "DEBATER";
 
-      const roomName = debate.id;
       const agentMetadata = JSON.stringify({
-        debateId: debate.id,
+        debateId: roomName,
       });
 
       await ensureAgentDispatched(
@@ -242,10 +225,10 @@ export async function POST(request: NextRequest) {
       );
 
       const participantMetadata = JSON.stringify({
-        debateId: debate.id,
+        debateId: roomName,
         participantId: participant.id,
         userId: user.id,
-        role: participant.role,
+        role,
         displayName,
       });
 
@@ -272,7 +255,8 @@ export async function POST(request: NextRequest) {
         roomName,
         participant: {
           id: participant.id,
-          role: participant.role,
+          role,
+          status: participant.status === "REJECTED" ? "DECLINED" : participant.status,
           displayName,
           canPublish,
         },
@@ -281,14 +265,15 @@ export async function POST(request: NextRequest) {
 
     // Legacy Sandbox Audio Test Fallback (home-client.tsx)
     const roomName =
-      typeof body.roomName === "string" ? body.roomName.trim() : "";
+      typeof body?.roomName === "string" ? body.roomName.trim() : "";
     const participantName =
-      typeof body.participantName === "string"
+      typeof body?.participantName === "string"
         ? body.participantName.trim()
         : "";
 
     if (
       !/^[a-zA-Z0-9_-]{1,64}$/.test(roomName) ||
+      UUID_REGEX.test(roomName) ||
       !/^[a-zA-Z0-9_-]{1,64}$/.test(participantName)
     ) {
       return NextResponse.json(

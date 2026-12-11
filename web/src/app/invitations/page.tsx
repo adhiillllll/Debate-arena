@@ -2,7 +2,9 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import DashboardSidebar from "@/components/dashboard-sidebar";
+import DebateJoinRequests, { type DebateJoinRequest } from "@/components/debate-join-requests";
 
 type Invitation = {
   id: string;
@@ -26,7 +28,9 @@ type HostedDebateOption = {
 };
 
 export default function InvitationsPage() {
+  const router = useRouter();
   const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [joinRequests, setJoinRequests] = useState<DebateJoinRequest[]>([]);
   const [hostedDebates, setHostedDebates] = useState<HostedDebateOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -46,17 +50,21 @@ export default function InvitationsPage() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    let loading = false;
 
     async function loadInvitations() {
+      if (loading) return;
+      loading = true;
       try {
-        const response = await fetch("/api/invitations", { cache: "no-store" });
+        const response = await fetch("/api/invitations", { cache: "no-store", signal: controller.signal });
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error ?? "Failed to load invitations.");
         }
-        if (!active) return;
-        setInvitations(Array.isArray(data.invitations) ? data.invitations : []);
+        if (controller.signal.aborted) return;
+        setInvitations(data.incomingInvites);
+        setJoinRequests(data.joinRequests);
         const hosted = Array.isArray(data.hostedDebates)
           ? data.hostedDebates
           : [];
@@ -64,24 +72,28 @@ export default function InvitationsPage() {
         if (hosted.length > 0) {
           setSelectedDebateId((prev) => prev || hosted[0].id);
         }
-        setError("");
       } catch (err) {
-        if (active) {
+        if (!controller.signal.aborted) {
           setError(
             err instanceof Error ? err.message : "Could not load invitations."
           );
         }
       } finally {
-        if (active) {
+        loading = false;
+        if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
     }
 
     void loadInvitations();
+    const timer = setInterval(loadInvitations, 10_000);
+    window.addEventListener("focus", loadInvitations);
 
     return () => {
-      active = false;
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", loadInvitations);
     };
   }, [refreshKey]);
 
@@ -118,13 +130,13 @@ export default function InvitationsPage() {
             : invitation
         )
       );
-      setFeedback(
-        data.roleDowngraded
-          ? "All debater seats were filled. You joined as Audience."
-          : status === "accepted"
-          ? "Invitation accepted. You can now enter the debate workspace."
-          : "Invitation declined."
-      );
+      window.dispatchEvent(new Event("invitations-changed"));
+      if (status === "accepted") {
+        router.push(`/debates/${data.debateId}/${data.assignedRole === "AUDIENCE" ? "live" : "precheck"}`);
+      } else {
+        setFeedback("Invitation declined.");
+        setRefreshKey(current => current + 1);
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not update invitation."
@@ -224,6 +236,11 @@ export default function InvitationsPage() {
               {feedback}
             </div>
           )}
+
+          {!loading && <DebateJoinRequests requests={joinRequests} onResolved={id => {
+            setJoinRequests(current => current.filter(request => request.id !== id));
+            setRefreshKey(current => current + 1);
+          }} />}
 
           {/* Summary */}
           <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -413,9 +430,7 @@ export default function InvitationsPage() {
                       </p>
                     </div>
 
-                    {invitation.status === "pending" && invitation.debateStatus === "SCHEDULED" ? (
-                      <p className="text-sm text-gray-500 dark:text-slate-300">You can respond once the debate is live.</p>
-                    ) : invitation.status === "pending" ? (
+                    {invitation.status === "pending" ? (
                       <div className="flex shrink-0 flex-wrap gap-3">
                         <button
                           type="button"

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
+import PublicDebateActions, { type DebateParticipation } from "@/components/public-debate-actions";
 
 type DbDebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED" | "CANCELLED";
 
@@ -31,11 +32,7 @@ type DiscoverDebateItem = {
     id: string;
     generatedAt: string;
   } | null;
-  myParticipation: {
-    id: string;
-    role: "MODERATOR" | "DEBATER" | "AUDIENCE";
-    status: string;
-  } | null;
+  myParticipation: DebateParticipation | null;
   _count: {
     participants: number;
     votes: number;
@@ -77,20 +74,23 @@ export default function DiscoverDebatesPage() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    let loading = false;
 
     async function loadPublicDebates() {
+      if (loading) return;
+      loading = true;
       try {
-        const response = await fetch("/api/debates", { cache: "no-store" });
+        const response = await fetch("/api/debates", { cache: "no-store", signal: controller.signal });
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error ?? "Failed to load public debates.");
         }
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setDebates(Array.isArray(data.debates) ? data.debates : []);
         setError("");
       } catch (err) {
-        if (active) {
+        if (!controller.signal.aborted) {
           setError(
             err instanceof Error
               ? err.message
@@ -98,16 +98,21 @@ export default function DiscoverDebatesPage() {
           );
         }
       } finally {
-        if (active) {
+        loading = false;
+        if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
     }
 
     void loadPublicDebates();
+    const timer = setInterval(loadPublicDebates, 10_000);
+    window.addEventListener("focus", loadPublicDebates);
 
     return () => {
-      active = false;
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", loadPublicDebates);
     };
   }, [refreshKey]);
 
@@ -327,7 +332,7 @@ export default function DiscoverDebatesPage() {
                           {debate.category ?? "General"}
                         </span>
 
-                        {debate.myParticipation && (
+                        {debate.myParticipation?.status === "APPROVED" && (
                           <span className="rounded-full bg-[#192F50] px-2.5 py-0.5 text-[11px] font-semibold text-white dark:bg-[#304765]">
                             Joined ({debate.myParticipation.role})
                           </span>
@@ -374,36 +379,17 @@ export default function DiscoverDebatesPage() {
                     </div>
 
                     {/* Action Buttons */}
-                    <div className="mt-4 flex items-center gap-2">
-                      {displayStatus === "Live" ? (
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      {displayStatus !== "Completed" ? (
                         <>
-                          <Link
-                            href={`/debates/${debate.id}/live`}
-                            className="flex-1 rounded-xl bg-[#192F50] px-4 py-3 text-center text-sm font-semibold text-white transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30] dark:hover:bg-[#e5bc73]"
-                          >
-                            Join Live Room →
-                          </Link>
-                          <Link
-                            href={`/debates/${debate.id}/precheck`}
-                            className="rounded-xl border border-[#D8DDE5] px-3.5 py-3 text-xs font-semibold transition hover:bg-[#F8F5EC] dark:border-[#52637C] dark:hover:bg-[#304765]"
-                          >
-                            Precheck
-                          </Link>
-                        </>
-                      ) : displayStatus === "Upcoming" ? (
-                        <>
-                          <Link
-                            href={`/debates/${debate.id}/precheck`}
-                            className="flex-1 rounded-xl bg-[#192F50] px-4 py-3 text-center text-sm font-semibold text-white transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30] dark:hover:bg-[#e5bc73]"
-                          >
-                            Topic Brief & Precheck →
-                          </Link>
-                          <Link
-                            href={`/debates/${debate.id}/live`}
-                            className="rounded-xl border border-[#D8DDE5] px-3.5 py-3 text-xs font-semibold transition hover:bg-[#F8F5EC] dark:border-[#52637C] dark:hover:bg-[#304765]"
-                          >
-                            Room
-                          </Link>
+                          <PublicDebateActions id={debate.id} status={debate.status} participant={debate.myParticipation}
+                            onChange={myParticipation => setDebates(current => current.map(item =>
+                              item.id === debate.id ? { ...item, myParticipation } : item
+                            ))} />
+                          {(debate.status === "LIVE" || debate.myParticipation?.status !== "APPROVED" || debate.myParticipation.role === "AUDIENCE") &&
+                            <Link href={`/debates/${debate.id}/precheck`} className="px-2 py-2 text-xs font-semibold hover:underline">
+                              Topic Brief
+                            </Link>}
                         </>
                       ) : (
                         <>

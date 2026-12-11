@@ -74,49 +74,25 @@ export async function GET(
       return NextResponse.json({ error: "Debate not found." }, { status: 404 });
     }
 
-    let participant = debate.participants[0] ?? null;
-
-    // Auto-enroll authenticated user on public debates (or host) so precheck can be stored
-    if (!participant && (debate.hostId === user.id || debate.visibility === "PUBLIC")) {
-      const displayName =
-        (user.user_metadata?.display_name as string | undefined) ??
-        user.email?.split("@")[0] ??
-        "Debater";
-
-      await prisma.user.upsert({
-        where: { id: user.id },
-        update: {},
-        create: { id: user.id, displayName },
-      });
-
-      participant = await prisma.debateParticipant.create({
-        data: {
-          debateId: debate.id,
-          userId: user.id,
-          role: debate.hostId === user.id ? "MODERATOR" : "DEBATER",
-          status: "APPROVED",
-          joinedAt: new Date(),
-        },
-      });
-    }
-
-    if (!participant) {
+    const participant = debate.participants[0] ?? null;
+    if (
+      debate.visibility === "PRIVATE" &&
+      debate.hostId !== user.id &&
+      (!participant || participant.status === "REJECTED")
+    ) {
       return NextResponse.json(
         { error: "You are not invited to this private debate." },
         { status: 403 }
       );
     }
 
-    const submissions = await prisma.debatePrecheckSubmission.findMany({
+    const submissions = participant?.status === "APPROVED" ? await prisma.debatePrecheckSubmission.findMany({
       where: {
         debateId: debate.id,
         participantId: participant.id,
       },
       orderBy: { questionId: "asc" },
-    });
-
-    const isModerator =
-      debate.hostId === user.id || participant.role === "MODERATOR";
+    }) : [];
 
     return NextResponse.json({
       debate: {
@@ -127,12 +103,13 @@ export async function GET(
         category: debate.category,
         durationMinutes: debate.durationMinutes,
         status: debate.status,
+        visibility: debate.visibility,
       },
-      participant: {
+      participant: participant ? {
         id: participant.id,
-        role: isModerator ? "MODERATOR" : participant.role,
+        role: participant.role,
         status: participant.status,
-      },
+      } : null,
       topicBrief: debate.topicBrief,
       submissions,
       evidenceSources: debate.debateEvidence.map((item) => ({
@@ -195,7 +172,7 @@ export async function POST(
     }
 
     const participant = debate.participants[0];
-    if (!participant) {
+    if (!participant || participant.status !== "APPROVED") {
       return NextResponse.json(
         { error: "Join this debate before submitting precheck answers." },
         { status: 403 }
@@ -330,6 +307,9 @@ export async function POST(
     }
 
     // Action 3: Validate a debater's precheck response
+    if (participant.role === "AUDIENCE") {
+      return NextResponse.json({ error: "Only debaters and moderators can submit precheck answers." }, { status: 403 });
+    }
     const questionId =
       typeof body.questionId === "string" ? body.questionId.trim() : "";
     const debaterResponse =
@@ -404,9 +384,9 @@ export async function DELETE(
       return NextResponse.json({ error: "Debate not found." }, { status: 404 });
     }
 
-    const isModerator =
-      debate.hostId === user.id ||
-      debate.participants[0]?.role === "MODERATOR";
+    const participant = debate.participants[0];
+    const isModerator = debate.hostId === user.id ||
+      (participant?.role === "MODERATOR" && participant.status === "APPROVED");
 
     if (!isModerator) {
       return NextResponse.json(

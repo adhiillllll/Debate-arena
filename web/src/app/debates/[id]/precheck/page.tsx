@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState, use } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
+import PublicDebateActions, { type DebateParticipation } from "@/components/public-debate-actions";
 
 type PrecheckQuestion = {
   question_id: string;
@@ -42,6 +43,7 @@ type DebateSummary = {
   category: string | null;
   durationMinutes: number;
   status: string;
+  visibility: "PUBLIC" | "PRIVATE";
 };
 
 type LinkedEvidenceSource = {
@@ -72,7 +74,7 @@ function DebatePrecheckContent({
   const { id: debateId } = use(params);
 
   const [debate, setDebate] = useState<DebateSummary | null>(null);
-  const [role, setRole] = useState<string>("");
+  const [participant, setParticipant] = useState<DebateParticipation | null>(null);
   const [brief, setBrief] = useState<StoredBrief | null>(null);
   const [submissions, setSubmissions] = useState<
     Record<string, SubmissionRecord>
@@ -115,7 +117,7 @@ function DebatePrecheckContent({
         if (cancelled) return;
 
         setDebate(data.debate);
-        setRole(data.participant?.role ?? "");
+        setParticipant(data.participant ?? null);
         setBrief(data.topicBrief ?? null);
         setEvidenceSources(data.evidenceSources ?? []);
 
@@ -144,6 +146,17 @@ function DebatePrecheckContent({
       cancelled = true;
     };
   }, [debateId, refreshKey]);
+
+  useEffect(() => {
+    if (participant?.status !== "PENDING") return;
+    const refresh = () => setRefreshKey(current => current + 1);
+    const timer = setInterval(refresh, 10_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [participant?.status]);
 
   async function handleGenerateBrief() {
     setGenerating(true);
@@ -294,7 +307,10 @@ function DebatePrecheckContent({
     (q) => submissions[q.question_id]?.isValid
   ).length;
   const allPassed = questions.length > 0 && passedCount === questions.length;
+  const role = participant?.status === "APPROVED" ? participant.role : null;
   const isModerator = role === "MODERATOR";
+  const canPrepare = isModerator || role === "DEBATER";
+  const open = debate && ["DRAFT", "SCHEDULED", "LIVE"].includes(debate.status);
 
   return (
     <main className="dashboard-shell flex min-h-screen flex-col md:flex-row">
@@ -310,12 +326,12 @@ function DebatePrecheckContent({
               ← Back to Dashboard
             </Link>
 
-            <Link
+            {role && <Link
               href={`/debates/${debateId}/live`}
               className="rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30] dark:hover:bg-[#e5bc73]"
             >
               Enter Live Debate Room →
-            </Link>
+            </Link>}
           </div>
 
           {loading ? (
@@ -338,14 +354,14 @@ function DebatePrecheckContent({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-semibold text-[#B58A42] dark:bg-[#2B3543] dark:text-[#D9AD60]">
                       {debate.category ?? "General"} · {debate.durationMinutes}{" "}
-                      min · Role: {role}
+                      min{role && ` · Role: ${role}`}
                     </span>
 
-                    <span className="text-xs font-medium text-slate-500">
+                    {canPrepare && <span className="text-xs font-medium text-slate-500">
                       Readiness: {passedCount}/{questions.length} Passed ·{" "}
                       {evidenceSources.length} Reference Source
                       {evidenceSources.length === 1 ? "" : "s"}
-                    </span>
+                    </span>}
                   </div>
 
                   <h1 className="mt-3 text-2xl font-bold">{debate.title}</h1>
@@ -357,6 +373,20 @@ function DebatePrecheckContent({
                   )}
                 </header>
               )}
+
+              {debate && open && !role && debate.visibility === "PUBLIC" && (
+                <section className="shell-glass mb-6 p-5">
+                  <p className="mb-3 text-sm">
+                    {participant?.status === "PENDING" ? "Your request is awaiting moderator approval."
+                      : participant?.status === "INVITED" ? "You have an invitation to this debate."
+                      : "The moderator approves public debater seats."}
+                  </p>
+                  <PublicDebateActions id={debateId} status={debate.status} participant={participant}
+                    onChange={setParticipant} precheck />
+                </section>
+              )}
+              {debate?.visibility === "PRIVATE" && participant?.status === "INVITED" &&
+                <Link href="/invitations" className="mb-6 inline-block text-sm font-semibold underline">Accept Invite →</Link>}
 
               {/* Curated Reference Evidence Library */}
               <section className="shell-glass mb-8 p-6">
@@ -563,7 +593,7 @@ function DebatePrecheckContent({
                     The AI Topic Brief has not been generated for this debate
                     yet.
                   </p>
-                  <button
+                  {isModerator && <button
                     type="button"
                     onClick={() => void handleGenerateBrief()}
                     disabled={generating}
@@ -572,7 +602,7 @@ function DebatePrecheckContent({
                     {generating
                       ? "Generating Topic Brief..."
                       : "Generate AI Topic Brief"}
-                  </button>
+                  </button>}
                 </section>
               ) : (
                 <>
@@ -623,7 +653,7 @@ function DebatePrecheckContent({
                   </section>
 
                   {/* Precheck Questions */}
-                  <section className="space-y-5">
+                  {canPrepare && <section className="space-y-5">
                     <h2 className="text-lg font-bold">
                       Debater Precheck Validation
                     </h2>
@@ -705,10 +735,10 @@ function DebatePrecheckContent({
                         </article>
                       );
                     })}
-                  </section>
+                  </section>}
 
                   {/* Launch Live Arena Footer */}
-                  <section className="shell-glass mt-8 flex flex-wrap items-center justify-between gap-4 p-6">
+                  {canPrepare && <section className="shell-glass mt-8 flex flex-wrap items-center justify-between gap-4 p-6">
                     <div>
                       <h3 className="text-base font-bold">
                         {allPassed
@@ -732,7 +762,7 @@ function DebatePrecheckContent({
                     >
                       Enter Live Debate Room →
                     </Link>
-                  </section>
+                  </section>}
                 </>
               )}
             </>

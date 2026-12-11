@@ -1,4 +1,4 @@
-import { RoomServiceClient } from "livekit-server-sdk";
+import { syncLiveParticipant } from "@/lib/live-participant";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
@@ -241,6 +241,11 @@ export async function GET(
       })),
       sources: debate.debateEvidence.map(e => e.source),
       participants: participantSummaries.filter((p) => p.status === "APPROVED"),
+      myStatus: myParticipant?.status ?? null,
+      joinRequests: debate.hostId === user.id && debate.visibility === "PUBLIC" &&
+        debate.status !== "ENDED" && debate.status !== "CANCELLED"
+        ? participantSummaries.filter(p => p.userId !== user.id && p.role === "DEBATER" && p.status === "PENDING")
+        : [],
       comments: recentComments.reverse().map(({ user: author, ...comment }) => ({
         ...comment,
         displayName: arenaName(author, "Participant"),
@@ -297,7 +302,8 @@ export async function PATCH(
       (p) => p.userId === user.id
     );
     const isModerator =
-      debate.hostId === user.id || callerParticipant?.role === "MODERATOR";
+      debate.hostId === user.id ||
+      (callerParticipant?.role === "MODERATOR" && callerParticipant.status === "APPROVED");
 
     if (!isModerator) {
       return NextResponse.json(
@@ -487,12 +493,14 @@ export async function PATCH(
       }
 
       const updatedParticipant = await prisma.$transaction(async tx => {
-        await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
-        if (nextRole === "DEBATER") {
+        const [room] = await tx.$queryRaw<{ maxDebaters: number }[]>`
+          SELECT "maxDebaters" FROM debates WHERE id = ${debateId}::uuid FOR UPDATE
+        `;
+        if (room && nextRole === "DEBATER") {
           const occupied = await tx.debateParticipant.count({
             where: { debateId, id: { not: targetId }, role: "DEBATER", status: "APPROVED" },
           });
-          if (occupied >= debate.maxDebaters) return null;
+          if (occupied >= room.maxDebaters) return null;
         }
         return tx.debateParticipant.updateMany({
           where: { id: targetId, debateId, status: "APPROVED", role: { not: "MODERATOR" } },
@@ -504,23 +512,7 @@ export async function PATCH(
         return NextResponse.json({ error: "Approved participant not found in this debate." }, { status: 404 });
       }
 
-      const url = process.env.LIVEKIT_URL;
-      if (url) {
-        const service = new RoomServiceClient(url.replace(/^ws/, "http"), process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET);
-        try {
-          const present = await service.listParticipants(debateId);
-          const peer = present.find(p => p.identity === targetId);
-          if (peer) {
-            const canPublish = nextRole === "DEBATER";
-            await service.updateParticipant(debateId, targetId, {
-              permission: { canSubscribe: true, canPublish, canPublishData: canPublish },
-              metadata: JSON.stringify({ debateId, participantId: targetId, userId: target.userId, displayName: peer.name, role: nextRole }),
-            });
-          }
-        } catch {
-          return NextResponse.json({ error: "Role saved. LiveKit permission update failed. Retry the role update." }, { status: 502 });
-        }
-      }
+      await syncLiveParticipant(debate.id, target.id);
       return NextResponse.json({ participant: { id: targetId, role: nextRole } });
     }
 

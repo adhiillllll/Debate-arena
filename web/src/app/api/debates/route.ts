@@ -138,13 +138,14 @@ export async function GET(request: NextRequest) {
     }
 
     // Default: Public Discovery Feed
+    const open = scope === "open";
     const rawDebates = await prisma.debate.findMany({
       where: {
         visibility: "PUBLIC",
-        status: { not: "CANCELLED" },
+        status: open ? { in: ["DRAFT", "LIVE"] } : { not: "CANCELLED" },
       },
-      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
-      take: 50,
+      orderBy: open ? [{ updatedAt: "desc" }] : [{ status: "asc" }, { createdAt: "desc" }],
+      take: open ? 4 : 50,
       include: {
         host: {
           select: { id: true, displayName: true, username: true },
@@ -164,7 +165,7 @@ export async function GET(request: NextRequest) {
           : false,
         _count: {
           select: {
-            participants: true,
+            participants: { where: { status: "APPROVED", ...(open ? { role: "DEBATER" } : {}) } },
             votes: true,
             factualClaims: true,
           },
@@ -193,7 +194,9 @@ export async function GET(request: NextRequest) {
         topicBrief: debate.topicBrief,
         report: debate.report,
         _count: debate._count,
-        myParticipation: membership,
+        myParticipation: user && debate.hostId === user.id
+          ? { id: membership?.id ?? null, role: "MODERATOR", status: "APPROVED" }
+          : membership,
       };
     });
 
