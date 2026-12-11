@@ -18,6 +18,7 @@ enum DebateStatus {
   LIVE
   ENDED
   CANCELLED
+  EXPIRED
 }
 
 enum DebateParticipantRole {
@@ -102,6 +103,7 @@ model Debate {
   maxDebaters Int              @default(2)
   audienceCommentsEnabled Boolean @default(true)
   startsAt    DateTime?        @db.Timestamptz(6)
+  scheduledAt DateTime?        @db.Timestamptz(6)
   createdAt   DateTime         @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime         @updatedAt @db.Timestamptz(6)
 
@@ -127,6 +129,7 @@ model Debate {
   precheckSubmissions DebatePrecheckSubmission[]
 
   @@index([visibility, status])
+  @@index([status, scheduledAt])
   @@index([hostId])
   @@map("debates")
 }

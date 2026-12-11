@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { requestTopicBrief } from "@/lib/ai-service";
 import { arenaName, publicUsername, safeFullName } from "@/lib/arena-identity";
+import { syncExpiredDebates } from "@/lib/debate-lifecycle";
 
 function publicHost(host: { id: string; username: string | null; displayName: string | null }) {
   return { id: host.id, username: publicUsername(host.username), displayName: arenaName(host, "Moderator") };
@@ -17,6 +18,7 @@ export async function GET(request: NextRequest) {
     const {
       data: { user },
     } = await supabase.auth.getUser();
+    await syncExpiredDebates();
 
     // Authenticated user's personal activity: Created, Participated, and Voted
     if (scope === "mine") {
@@ -142,7 +144,7 @@ export async function GET(request: NextRequest) {
     const rawDebates = await prisma.debate.findMany({
       where: {
         visibility: "PUBLIC",
-        status: open ? { in: ["DRAFT", "LIVE"] } : { not: "CANCELLED" },
+        status: open ? { in: ["DRAFT", "SCHEDULED", "LIVE"] } : { not: "CANCELLED" },
       },
       orderBy: open ? [{ updatedAt: "desc" }] : [{ status: "asc" }, { createdAt: "desc" }],
       take: open ? 4 : 50,
@@ -189,6 +191,7 @@ export async function GET(request: NextRequest) {
         status: debate.status,
         maxDebaters: debate.maxDebaters,
         startsAt: debate.startsAt,
+        scheduledAt: debate.scheduledAt,
         createdAt: debate.createdAt,
         host: publicHost(debate.host),
         topicBrief: debate.topicBrief,
@@ -246,6 +249,13 @@ export async function POST(request: NextRequest) {
       body.durationMinutes <= 180
         ? Math.round(body.durationMinutes)
         : 30;
+    const scheduledAt = typeof body.scheduledAt === "string" && body.scheduledAt
+      ? new Date(body.scheduledAt)
+      : null;
+    if ((scheduledAt && Number.isNaN(scheduledAt.getTime())) ||
+        (body.scheduledAt != null && typeof body.scheduledAt !== "string")) {
+      return NextResponse.json({ error: "Provide a valid scheduled start time." }, { status: 400 });
+    }
 
     if (!title || title.length > 150) {
       return NextResponse.json(
@@ -286,7 +296,8 @@ export async function POST(request: NextRequest) {
         category: category || null,
         durationMinutes,
         visibility,
-        status: "DRAFT",
+        status: scheduledAt ? "SCHEDULED" : "DRAFT",
+        scheduledAt,
         hostId: user.id,
         maxDebaters,
         participants: {

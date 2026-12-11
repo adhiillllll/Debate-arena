@@ -125,18 +125,21 @@ async function postToAiService<T>(
   fallbackError: string
 ): Promise<T> {
   const baseUrl = getAiServiceUrl();
+  const signal = AbortSignal.timeout(timeoutMs);
 
   let response: Response;
+  let payload: string;
   try {
     response = await fetch(`${baseUrl}${path}`, {
       method: "POST",
       headers: buildHeaders(),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
       cache: "no-store",
     });
+    payload = await response.text();
   } catch (err) {
-    if (err instanceof Error && err.name === "TimeoutError") {
+    if (signal.aborted || (err instanceof Error && err.name === "TimeoutError")) {
       throw new Error("AI service request timed out. Please try again.");
     }
     throw new Error(
@@ -145,13 +148,18 @@ async function postToAiService<T>(
   }
 
   if (!response.ok) {
-    const errBody = await response.json().catch(() => ({}));
-    throw new Error(
-      errBody.detail ?? `${fallbackError} (${response.status})`
-    );
+    let detail: unknown;
+    try {
+      detail = JSON.parse(payload)?.detail;
+    } catch {
+      // The upstream may return a non-JSON error response.
+    }
+    if (typeof detail === "string") throw new Error(detail);
+    if (detail != null) throw new Error(JSON.stringify(detail));
+    throw new Error(`${fallbackError} (${response.status})`);
   }
 
-  return (await response.json()) as T;
+  return JSON.parse(payload) as T;
 }
 
 export async function requestTopicBrief(input: {

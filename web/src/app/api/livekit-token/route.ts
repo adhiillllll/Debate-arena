@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { rateLimitRequest } from "@/lib/rate-limit";
 import { arenaName, safeFullName } from "@/lib/arena-identity";
+import { debateDestination, ENDED_DEBATE_MESSAGE, EXPIRED_DEBATE_MESSAGE, syncExpiredDebates } from "@/lib/debate-lifecycle";
 
 const AGENT_NAME = "gemini-transcriber";
 const UUID_REGEX =
@@ -122,6 +123,11 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => null);
+    const joinAs = body?.joinAs;
+    if (joinAs !== undefined && joinAs !== "AUDIENCE" && joinAs !== "DEBATER") {
+      return NextResponse.json({ error: "joinAs must be AUDIENCE or DEBATER." }, { status: 400 });
+    }
+    const spectating = joinAs === "AUDIENCE";
     const debateId =
       typeof body?.debateId === "string" ? body.debateId.trim() : "";
 
@@ -141,9 +147,10 @@ export async function POST(request: NextRequest) {
 
       const seat = await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+        await syncExpiredDebates(debateId, tx);
         const debate = await tx.debate.findUnique({
           where: { id: debateId },
-          include: { participants: { where: { userId: user.id }, take: 1 } },
+          include: { participants: { where: { userId: user.id }, take: 1 }, report: { select: { id: true } } },
         });
         if (!debate) {
           return { response: NextResponse.json({ error: "Debate not found." }, { status: 404 }) };
@@ -169,12 +176,27 @@ export async function POST(request: NextRequest) {
             } : null,
           }, { status: 403 }) };
         }
+        if (debate.status === "EXPIRED" || debate.status === "ENDED") {
+          const expired = debate.status === "EXPIRED";
+          return { response: NextResponse.json({
+            error: expired ? EXPIRED_DEBATE_MESSAGE : ENDED_DEBATE_MESSAGE,
+            redirectTo: debateDestination(debate.id, !expired && Boolean(debate.report)),
+          }, { status: 410 }) };
+        }
 
         const profile = await tx.user.upsert({
           where: { id: user.id },
           update: {},
           create: { id: user.id, displayName: fallbackDisplayName },
         });
+
+        const approvedDebaters = await tx.debateParticipant.findMany({
+          where: { debateId, role: "DEBATER", status: "APPROVED" },
+          orderBy: [{ joinedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+          select: { id: true },
+        });
+        const approvedDebaterIndex = approvedDebaters.findIndex(seat => seat.id === participant?.id);
+        const hasDebaterSeat = approvedDebaterIndex >= 0 && approvedDebaterIndex < debate.maxDebaters;
 
         if (!participant) {
           participant = await tx.debateParticipant.create({
@@ -183,19 +205,17 @@ export async function POST(request: NextRequest) {
               status: "APPROVED", joinedAt: new Date(),
             },
           });
-        }
-        if (participant.role === "DEBATER" && participant.status === "APPROVED") {
-          const seats = await tx.debateParticipant.findMany({
-            where: { debateId, role: "DEBATER", status: "APPROVED" },
-            orderBy: [{ joinedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
-            take: debate.maxDebaters, select: { id: true },
+        } else if (participant.status !== "APPROVED" &&
+          (spectating || approvedDebaters.length >= debate.maxDebaters)) {
+          participant = await tx.debateParticipant.update({
+            where: { id: participant.id },
+            data: { role: "AUDIENCE", status: "APPROVED", joinedAt: new Date() },
           });
-          if (!seats.some(seat => seat.id === participant.id)) {
-            participant = await tx.debateParticipant.update({
-              where: { id: participant.id },
-              data: { role: "AUDIENCE" },
-            });
-          }
+        } else if (participant.role === "DEBATER" && participant.status === "APPROVED" && !hasDebaterSeat) {
+          participant = await tx.debateParticipant.update({
+            where: { id: participant.id },
+            data: { role: "AUDIENCE" },
+          });
         }
         if (participant.status === "APPROVED" && !participant.joinedAt) {
           participant = await tx.debateParticipant.update({
@@ -204,25 +224,18 @@ export async function POST(request: NextRequest) {
           });
         }
 
-        return { participant, roomName: debate.id, displayName: arenaName(profile, fallbackDisplayName) };
+        const canPublish = !spectating && participant.status === "APPROVED" && (
+          participant.role === "MODERATOR" || (participant.role === "DEBATER" && hasDebaterSeat)
+        );
+        return { participant, canPublish, roomName: debate.id, displayName: arenaName(profile, fallbackDisplayName) };
       });
       if (seat.response) return seat.response;
 
-      const { participant, displayName, roomName } = seat;
-      const role = participant.status === "APPROVED" ? participant.role : "AUDIENCE";
-      const canPublish = role === "MODERATOR" || role === "DEBATER";
-
-      const agentMetadata = JSON.stringify({
-        debateId: roomName,
-      });
-
-      await ensureAgentDispatched(
-        serverUrl,
-        apiKey,
-        apiSecret,
-        roomName,
-        agentMetadata
-      );
+      const { participant, canPublish, displayName, roomName } = seat;
+      const role = canPublish ? participant.role : "AUDIENCE";
+      if (canPublish) {
+        await ensureAgentDispatched(serverUrl, apiKey, apiSecret, roomName, JSON.stringify({ debateId: roomName }));
+      }
 
       const participantMetadata = JSON.stringify({
         debateId: roomName,
@@ -230,6 +243,7 @@ export async function POST(request: NextRequest) {
         userId: user.id,
         role,
         displayName,
+        ...(spectating ? { joinAs: "AUDIENCE" } : {}),
       });
 
       const token = new AccessToken(apiKey, apiSecret, {

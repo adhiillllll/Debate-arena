@@ -1,450 +1,284 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { FiX } from "react-icons/fi";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 import PublicDebateActions, { type DebateParticipation } from "@/components/public-debate-actions";
 
-type DbDebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED" | "CANCELLED";
-
-type DiscoverDebateItem = {
+type DebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "EXPIRED" | "ENDED";
+type DiscoverDebate = {
   id: string;
   title: string;
-  topic: string;
   description: string | null;
   category: string | null;
-  durationMinutes: number;
-  visibility: "PUBLIC" | "PRIVATE";
-  status: DbDebateStatus;
+  status: DebateStatus;
+  scheduledAt: string | null;
+  host: { displayName: string; username: string | null };
+  topicBrief: { coreSummary: string; coreConcepts: string[]; keyPremises: string[] } | null;
+  approvedDebaterCount: number;
   maxDebaters: number;
-  startsAt: string | null;
-  createdAt: string;
-  host: {
-    id: string;
-    displayName: string | null;
-    username: string | null;
-  };
-  topicBrief: {
-    id: string;
-    coreSummary: string;
-  } | null;
-  report: {
-    id: string;
-    generatedAt: string;
-  } | null;
-  myParticipation: DebateParticipation | null;
-  _count: {
-    participants: number;
-    votes: number;
-    factualClaims: number;
-  };
+  audienceCount: number;
+  hasReport: boolean;
+  myRole: DebateParticipation["role"] | null;
+  myStatus: DebateParticipation["status"] | null;
 };
 
-const CATEGORIES = [
-  "All Categories",
-  "Technology",
-  "Education",
-  "Politics",
-  "Science",
-  "Society",
-  "Environment",
-  "Economics",
-  "Health",
-  "General",
-  "Other",
+const categories = [
+  "Technology", "Education", "Politics", "Science", "Society", "Environment",
+  "Economics", "Health", "General", "Other",
 ];
+const states = {
+  LIVE: { label: "● LIVE", group: "Live", rank: 0, color: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200" },
+  DRAFT: { label: "UPCOMING", group: "Upcoming", rank: 1, color: "bg-amber-500/15 text-amber-800 dark:text-amber-200" },
+  SCHEDULED: { label: "UPCOMING", group: "Upcoming", rank: 1, color: "bg-amber-500/15 text-amber-800 dark:text-amber-200" },
+  EXPIRED: { label: "EXPIRED", group: "Expired", rank: 3, color: "bg-current/10" },
+  ENDED: { label: "ENDED", group: "Ended", rank: 2, color: "bg-[#EDE8F5] text-[#79649A] dark:bg-[#38324B] dark:text-[#C7B4E3]" },
+} as const;
+const scheduleDate = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
+});
+const gold = "rounded-xl bg-[#D9AD60] px-3 py-2 text-center text-xs font-semibold text-[#192F50] hover:bg-[#e6bd76]";
+const briefButton = "rounded-xl border border-[var(--shell-border)] px-3 py-2 text-xs font-semibold hover:bg-current/5";
 
-const STATUSES = ["All Statuses", "Live", "Upcoming", "Completed"] as const;
-
-function mapStatusGroup(
-  status: DbDebateStatus
-): "Live" | "Upcoming" | "Completed" {
-  if (status === "LIVE") return "Live";
-  if (status === "ENDED") return "Completed";
-  return "Upcoming";
+function Badge({ status }: { status: DebateStatus }) {
+  const { label, color } = states[status];
+  return <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wide ${color}`}>{label}</span>;
 }
 
-export default function DiscoverDebatesPage() {
-  const [debates, setDebates] = useState<DiscoverDebateItem[]>([]);
+function participation(debate: DiscoverDebate): DebateParticipation | null {
+  return debate.myRole && debate.myStatus ? { role: debate.myRole, status: debate.myStatus } : null;
+}
+
+function scheduledTime(debate: DiscoverDebate) {
+  return debate.scheduledAt ? scheduleDate.format(new Date(debate.scheduledAt)) : "Unscheduled";
+}
+
+function ArenaAction({ debate, onChange, drawer = false }: {
+  debate: DiscoverDebate;
+  onChange: (participant: DebateParticipation) => void;
+  drawer?: boolean;
+}) {
+  const base = `/debates/${debate.id}`;
+  const className = drawer ? `${gold} block w-full py-3 text-sm` : gold;
+  if (debate.status === "EXPIRED" || debate.status === "ENDED") {
+    const report = debate.status === "ENDED" && debate.hasReport;
+    return <Link className={className} href={`${base}/${report ? "report" : "precheck"}`}>
+      {report ? "View Report →" : drawer ? "View Full Precheck Page" : debate.status === "EXPIRED" ? "View Topic Brief" : "View Brief"}
+    </Link>;
+  }
+
+  const participant = participation(debate);
+  if (debate.status === "LIVE" && !drawer) {
+    const canRejoin = participant?.status === "APPROVED" && participant.role !== "AUDIENCE";
+    const hasRequestOrInvite = participant?.status === "PENDING" || participant?.status === "INVITED";
+    return <Link className={className} href={`${base}/live${canRejoin || hasRequestOrInvite ? "" : "?as=audience"}`}
+      title={hasRequestOrInvite && debate.approvedDebaterCount >= debate.maxDebaters ? "Watching a full arena switches your seat to Audience" : undefined}>
+      {canRejoin ? "Rejoin Live →" : "Watch Live →"}
+    </Link>;
+  }
+
+  return <PublicDebateActions id={debate.id} status={debate.status} participant={participant}
+    onChange={onChange} variant={drawer ? "drawer" : "discover"} />;
+}
+
+function DiscoverContent({ query }: { query: string }) {
+  const [debates, setDebates] = useState<DiscoverDebate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("All Categories");
-  const [status, setStatus] = useState<(typeof STATUSES)[number]>("All Statuses");
+  const [search, setSearch] = useState(query);
+  const [category, setCategory] = useState("");
+  const [status, setStatus] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [selection, setSelection] = useState<DiscoverDebate | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    let loading = false;
-
-    async function loadPublicDebates() {
-      if (loading) return;
-      loading = true;
+    let fetching = false;
+    async function load() {
+      if (fetching) return;
+      fetching = true;
       try {
-        const response = await fetch("/api/debates", { cache: "no-store", signal: controller.signal });
+        const response = await fetch("/api/debates/discover", { signal: controller.signal, cache: "no-store" });
         const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error ?? "Failed to load public debates.");
+        if (!response.ok) throw new Error(data.error ?? "Could not load public debates.");
+        if (!controller.signal.aborted) {
+          setDebates(data.debates);
+          setError("");
         }
-        if (controller.signal.aborted) return;
-        setDebates(Array.isArray(data.debates) ? data.debates : []);
-        setError("");
       } catch (err) {
         if (!controller.signal.aborted) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Could not load public debates."
-          );
+          setError(err instanceof Error ? err.message : "Could not load public debates.");
         }
       } finally {
-        loading = false;
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
+        fetching = false;
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
-
-    void loadPublicDebates();
-    const timer = setInterval(loadPublicDebates, 10_000);
-    window.addEventListener("focus", loadPublicDebates);
-
+    void load();
+    const timer = setInterval(load, 10_000);
+    window.addEventListener("focus", load);
     return () => {
       controller.abort();
       clearInterval(timer);
-      window.removeEventListener("focus", loadPublicDebates);
+      window.removeEventListener("focus", load);
     };
   }, [refreshKey]);
 
-  const refreshPublicDebates = () => {
-    setLoading(true);
-    setError("");
-    setRefreshKey((prev) => prev + 1);
-  };
+  useEffect(() => {
+    const panel = dialog.current;
+    if (!selection || !panel) return;
+    if (!panel.open) panel.showModal();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [selection]);
 
-  const filteredDebates = useMemo(() => {
-    const query = search.trim().toLowerCase();
+  function updateSeat(id: string, participant: DebateParticipation) {
+    setDebates(current => current.map(debate => debate.id === id
+      ? { ...debate, myRole: participant.role, myStatus: participant.status }
+      : debate));
+    setRefreshKey(current => current + 1);
+  }
 
-    return debates.filter((debate) => {
-      const displayStatus = mapStatusGroup(debate.status);
-      const debateCategory = debate.category || "General";
-      const hostName =
-        debate.host.displayName ?? debate.host.username ?? "Moderator";
+  const term = search.trim().toLowerCase();
+  const filtered = debates.filter(debate =>
+    (!category || (debate.category ?? "General") === category) &&
+    (!status || states[debate.status].group === status) &&
+    (!term || [debate.title, debate.description, debate.host.displayName,
+      debate.host.username && `@${debate.host.username}`, debate.topicBrief?.coreSummary]
+      .some(value => value?.toLowerCase().includes(term)))
+  ).sort((a, b) => states[a.status].rank - states[b.status].rank);
+  const active = selection && (debates.find(debate => debate.id === selection.id) ?? selection);
 
-      const matchesSearch =
-        !query ||
-        debate.title.toLowerCase().includes(query) ||
-        (debate.description ?? "").toLowerCase().includes(query) ||
-        (debate.topicBrief?.coreSummary ?? "").toLowerCase().includes(query) ||
-        hostName.toLowerCase().includes(query);
+  return <main className="dashboard-shell flex min-h-dvh flex-col md:h-dvh md:flex-row md:overflow-y-auto dark:[color-scheme:dark]">
+    <DashboardSidebar />
+    <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+      <div className="mx-auto max-w-7xl">
+        <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-3xl font-bold">Discover Debates</h1>
+          <div className="flex gap-2">
+            <button className={briefButton} type="button" disabled={loading} onClick={() => {
+              setLoading(true);
+              setRefreshKey(current => current + 1);
+            }}>Refresh</button>
+            <Link className={gold} href="/debates/create">+ Host a Debate</Link>
+          </div>
+        </header>
 
-      const matchesCategory =
-        category === "All Categories" ||
-        debateCategory.toLowerCase() === category.toLowerCase();
+        <section className="shell-glass mb-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_12rem_10rem]">
+          <label className="grid gap-1 text-xs font-semibold sm:col-span-2 lg:col-span-1">Search debates
+            <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Topic, summary, or moderator"
+              className="rounded-xl border border-[var(--shell-border)] px-3 py-2 text-sm font-normal" />
+          </label>
+          <label className="grid gap-1 text-xs font-semibold">Category
+            <select value={category} onChange={event => setCategory(event.target.value)}
+              className="rounded-xl border border-[var(--shell-border)] px-3 py-2 text-sm font-normal">
+              <option value="">All Categories</option>
+              {categories.map(item => <option key={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-xs font-semibold">Status
+            <select value={status} onChange={event => setStatus(event.target.value)}
+              className="rounded-xl border border-[var(--shell-border)] px-3 py-2 text-sm font-normal">
+              <option value="">All Statuses</option>
+              {["Live", "Upcoming", "Expired", "Ended"].map(item => <option key={item}>{item}</option>)}
+            </select>
+          </label>
+        </section>
 
-      const matchesStatus =
-        status === "All Statuses" || displayStatus === status;
-
-      return matchesSearch && matchesCategory && matchesStatus;
-    });
-  }, [debates, search, category, status]);
-
-  return (
-    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
-      <DashboardSidebar />
-
-      <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-7xl">
-          {/* Header */}
-          <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <p className="text-sm font-medium text-[#B58A42] dark:text-[#D9AD60]">
-                COMMUNITY ARENA
-              </p>
-
-              <h1 className="mt-2 text-3xl font-bold">Discover Debates</h1>
-
-              <p className="mt-2 text-slate-500 dark:text-slate-300">
-                Explore public rooms, review AI topic briefs, join as a debater
-                or audience member, and inspect verified reports.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={refreshPublicDebates}
-                disabled={loading}
-                className="rounded-xl border border-[#D8DDE5] bg-white px-4 py-2.5 text-sm font-semibold transition hover:bg-[#FAFAF8] disabled:opacity-50 dark:border-[#52637C] dark:bg-[#20334E] dark:hover:bg-[#304765]"
-              >
-                {loading ? "Refreshing..." : "Refresh"}
-              </button>
-
-              <Link
-                href="/debates/create"
-                className="rounded-xl bg-[#192F50] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30] dark:hover:bg-[#e5bc73]"
-              >
-                + Host a Debate
-              </Link>
-            </div>
-          </header>
-
-          {/* Search and Filters */}
-          <section className="shell-glass mb-8 p-5">
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_220px_180px]">
-              <div>
-                <label
-                  htmlFor="debate-search"
-                  className="mb-2 block text-sm font-semibold"
-                >
-                  Search debates
-                </label>
-
-                <input
-                  id="debate-search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search by topic, summary, or moderator..."
-                  className="w-full rounded-xl border border-[#D8DDE5] bg-[#FAFAF8] p-3 outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#172940]"
-                />
+        {error && <p role="alert" className="mb-4 text-sm text-red-700 dark:text-red-300">{error}</p>}
+        {loading && <p role="status" className="mb-4 text-sm opacity-75">Loading public debates…</p>}
+        {!loading && !error && filtered.length === 0 && <p className="shell-glass p-6 text-sm">No matching public debates.</p>}
+        <div className="grid auto-rows-fr gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+          {filtered.map(debate => <article key={debate.id} className="shell-glass relative flex flex-col rounded-2xl! p-4 transition hover:border-[#D9AD60]">
+            <button type="button" tabIndex={-1} aria-label={`Open topic brief for ${debate.title}`}
+              className="absolute inset-0 w-full cursor-pointer rounded-2xl" onClick={() => setSelection(debate)} />
+            <div className="pointer-events-none relative flex flex-1 flex-col">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="truncate text-xs font-semibold text-[#9A7B43] dark:text-[#D9AD60]">{debate.category ?? "General"}</p>
+                <Badge status={debate.status} />
               </div>
-
-              <div>
-                <label
-                  htmlFor="category-filter"
-                  className="mb-2 block text-sm font-semibold"
-                >
-                  Category
-                </label>
-
-                <select
-                  id="category-filter"
-                  value={category}
-                  onChange={(event) => setCategory(event.target.value)}
-                  className="w-full rounded-xl border border-[#D8DDE5] bg-[#FAFAF8] p-3 outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#172940]"
-                >
-                  {CATEGORIES.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="status-filter"
-                  className="mb-2 block text-sm font-semibold"
-                >
-                  Status
-                </label>
-
-                <select
-                  id="status-filter"
-                  value={status}
-                  onChange={(event) =>
-                    setStatus(event.target.value as (typeof STATUSES)[number])
-                  }
-                  className="w-full rounded-xl border border-[#D8DDE5] bg-[#FAFAF8] p-3 outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#172940]"
-                >
-                  {STATUSES.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+              <h2 className="line-clamp-2 min-h-12 text-base leading-6 font-bold" title={debate.title}>{debate.title}</h2>
+              <p className="mt-1 line-clamp-2 min-h-[2.5rem] text-sm leading-5 opacity-75">
+                {debate.description || debate.topicBrief?.coreSummary || "No description available."}
+              </p>
+              <div className="mt-auto space-y-1 pt-3 text-xs opacity-75">
+                <p>{scheduledTime(debate)}</p>
+                <p>Debaters: {debate.approvedDebaterCount}/{debate.maxDebaters} · Audience: {debate.audienceCount}</p>
               </div>
             </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#E5DFD2] pt-4 dark:border-[#3B4C63]">
-              <p className="text-sm text-slate-500 dark:text-slate-300">
-                Showing{" "}
-                <span className="font-semibold text-[#192F50] dark:text-[#F8F5EC]">
-                  {loading ? "—" : filteredDebates.length}
-                </span>{" "}
-                public {filteredDebates.length === 1 ? "debate" : "debates"}
-              </p>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch("");
-                  setCategory("All Categories");
-                  setStatus("All Statuses");
-                }}
-                className="text-sm font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
-              >
-                Reset filters
-              </button>
+            <div className="pointer-events-none relative mt-3 flex flex-wrap items-start gap-2 [&>*]:pointer-events-auto">
+              <ArenaAction debate={debate} onChange={seat => updateSeat(debate.id, seat)} />
+              <button className={briefButton} type="button" onClick={() => setSelection(debate)}>Topic Brief</button>
             </div>
-          </section>
-
-          {error && (
-            <div
-              role="alert"
-              className="mb-6 rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-            >
-              {error}
-            </div>
-          )}
-
-          {/* Debate Cards */}
-          {loading ? (
-            <div className="grid gap-5 lg:grid-cols-2 2xl:grid-cols-3">
-              {[1, 2, 3, 4, 5, 6].map((n) => (
-                <div
-                  key={n}
-                  className="shell-glass animate-pulse p-5"
-                >
-                  <div className="flex justify-between">
-                    <div className="h-5 w-24 rounded-full bg-slate-200 dark:bg-[#304765]" />
-                    <div className="h-5 w-16 rounded-full bg-slate-200 dark:bg-[#304765]" />
-                  </div>
-                  <div className="mt-4 h-6 w-4/5 rounded bg-slate-200 dark:bg-[#304765]" />
-                  <div className="mt-3 h-16 w-full rounded bg-slate-100 dark:bg-[#172940]" />
-                  <div className="mt-5 h-10 w-full rounded-xl bg-slate-200 dark:bg-[#304765]" />
-                </div>
-              ))}
-            </div>
-          ) : filteredDebates.length > 0 ? (
-            <div className="grid gap-5 lg:grid-cols-2 2xl:grid-cols-3">
-              {filteredDebates.map((debate) => {
-                const displayStatus = mapStatusGroup(debate.status);
-                const hostName =
-                  debate.host.displayName ??
-                  debate.host.username ??
-                  "Moderator";
-                const formatLabel =
-                  debate.maxDebaters >= 4 ? "Team vs Team" : "1 vs 1";
-                const summary =
-                  debate.description ||
-                  debate.topicBrief?.coreSummary ||
-                  "Structured live debate with real-time AI claim detection and evidence verification.";
-
-                return (
-                  <article
-                    key={debate.id}
-                    className="shell-glass flex flex-col p-5 transition hover:-translate-y-0.5 hover:border-[#D9AD60] hover:shadow-sm"
-                  >
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-[#F3EBDD] px-3 py-1 text-xs font-medium text-[#9B7435] dark:bg-[#2B3543] dark:text-[#D9AD60]">
-                          {debate.category ?? "General"}
-                        </span>
-
-                        {debate.myParticipation?.status === "APPROVED" && (
-                          <span className="rounded-full bg-[#192F50] px-2.5 py-0.5 text-[11px] font-semibold text-white dark:bg-[#304765]">
-                            Joined ({debate.myParticipation.role})
-                          </span>
-                        )}
-                      </div>
-
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
-                          displayStatus === "Live"
-                            ? "bg-[#E8EFED] text-[#5F9186] dark:bg-[#243F40] dark:text-[#9DC7BC]"
-                            : displayStatus === "Upcoming"
-                            ? "bg-amber-50 text-amber-800 dark:bg-[#2B405C] dark:text-slate-200"
-                            : "bg-[#EDE8F5] text-[#79649A] dark:bg-[#38324B] dark:text-[#C7B4E3]"
-                        }`}
-                      >
-                        {displayStatus === "Live" && (
-                          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                        )}
-                        {displayStatus}
-                      </span>
-                    </div>
-
-                    <h2 className="text-lg font-bold text-[#192F50] dark:text-[#F8F5EC]">
-                      {debate.title}
-                    </h2>
-
-                    <p className="mt-2 line-clamp-3 flex-1 text-sm leading-6 text-slate-500 dark:text-slate-300">
-                      {summary}
-                    </p>
-
-                    <div className="mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-[#E5DFD2] pt-4 text-xs text-slate-500 dark:border-[#3B4C63] dark:text-slate-300">
-                      <span>Host: {hostName}</span>
-                      <span>•</span>
-                      <span>
-                        {debate._count.participants}{" "}
-                        {debate._count.participants === 1
-                          ? "participant"
-                          : "participants"}
-                      </span>
-                      <span>•</span>
-                      <span>{formatLabel}</span>
-                      <span>•</span>
-                      <span>{debate.durationMinutes}m</span>
-                    </div>
-
-                    {/* Action Buttons */}
-                    <div className="mt-4 flex flex-wrap items-center gap-2">
-                      {displayStatus !== "Completed" ? (
-                        <>
-                          <PublicDebateActions id={debate.id} status={debate.status} participant={debate.myParticipation}
-                            onChange={myParticipation => setDebates(current => current.map(item =>
-                              item.id === debate.id ? { ...item, myParticipation } : item
-                            ))} />
-                          {(debate.status === "LIVE" || debate.myParticipation?.status !== "APPROVED" || debate.myParticipation.role === "AUDIENCE") &&
-                            <Link href={`/debates/${debate.id}/precheck`} className="px-2 py-2 text-xs font-semibold hover:underline">
-                              Topic Brief
-                            </Link>}
-                        </>
-                      ) : (
-                        <>
-                          <Link
-                            href={`/debates/${debate.id}/report`}
-                            className="flex-1 rounded-xl bg-[#192F50] px-4 py-3 text-center text-sm font-semibold text-white transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30] dark:hover:bg-[#e5bc73]"
-                          >
-                            View Analytical Report →
-                          </Link>
-                          <Link
-                            href={`/debates/${debate.id}/live`}
-                            className="rounded-xl border border-[#D8DDE5] px-3.5 py-3 text-xs font-semibold transition hover:bg-[#F8F5EC] dark:border-[#52637C] dark:hover:bg-[#304765]"
-                          >
-                            Archive
-                          </Link>
-                        </>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <section className="shell-glass px-6 py-16 text-center">
-              <h2 className="text-xl font-bold">No matching public debates</h2>
-
-              <p className="mt-2 text-sm text-slate-500 dark:text-slate-300">
-                Try clearing your filters or create a new debate room for the
-                community.
-              </p>
-
-              <div className="mt-5 flex flex-wrap justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearch("");
-                    setCategory("All Categories");
-                    setStatus("All Statuses");
-                  }}
-                  className="rounded-xl border border-[#D8DDE5] px-5 py-3 text-sm font-semibold dark:border-[#52637C]"
-                >
-                  Clear filters
-                </button>
-
-                <Link
-                  href="/debates/create"
-                  className="rounded-xl bg-[#192F50] px-5 py-3 text-sm font-semibold text-white dark:bg-[#D9AD60] dark:text-[#101D30]"
-                >
-                  Create a Debate →
-                </Link>
-              </div>
-            </section>
-          )}
+          </article>)}
         </div>
       </div>
-    </main>
-  );
+    </div>
+
+    <dialog ref={dialog} aria-labelledby="discover-brief-title"
+      onClose={() => setSelection(null)}
+      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
+      className="fixed inset-y-0 right-0 left-auto z-50 m-0 h-dvh max-h-dvh w-full max-w-lg translate-x-full border-l border-[var(--shell-border)] bg-[var(--shell-surface)]/95 text-[var(--shell-text)] shadow-2xl backdrop-blur-lg backdrop:bg-black/35 backdrop:backdrop-blur-[2px] open:translate-x-0 motion-safe:transition-[translate,display,overlay] motion-safe:transition-discrete motion-safe:duration-300 starting:open:translate-x-full">
+      {active && <div className="flex h-full flex-col">
+        <header className="shrink-0 border-b border-[var(--shell-border)] p-5 sm:p-6">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge status={active.status} />
+              <span className="text-xs font-semibold text-[#9A7B43] dark:text-[#D9AD60]">{active.category ?? "General"}</span>
+            </div>
+            <button type="button" className={briefButton} aria-label="Close topic brief" onClick={() => dialog.current?.close()}>
+              <FiX size={18} aria-hidden="true" />
+            </button>
+          </div>
+          <h2 id="discover-brief-title" className="mt-3 text-2xl font-bold">{active.title}</h2>
+          <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs sm:text-sm">
+            <dt className="opacity-75">Scheduled time</dt><dd>{scheduledTime(active)}</dd>
+            <dt className="opacity-75">Host</dt><dd>{active.host.username ? `@${active.host.username}` : active.host.displayName}</dd>
+            <dt className="opacity-75">Seats</dt><dd>Debaters ({active.approvedDebaterCount}/{active.maxDebaters}) · Audience ({active.audienceCount})</dd>
+          </dl>
+        </header>
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5 sm:p-6">
+          <section>
+            <h3 className="mb-2 font-bold">Background / Core Summary</h3>
+            <p className="whitespace-pre-line text-sm leading-6 opacity-85">
+              {active.topicBrief?.coreSummary || active.description || "The topic brief has not been generated yet."}
+            </p>
+          </section>
+          <BriefList title="Core Concepts" items={active.topicBrief?.coreConcepts} />
+          <BriefList title="Key Premises" items={active.topicBrief?.keyPremises}>
+            Consider how each premise supports or challenges the motion.
+          </BriefList>
+        </div>
+        <footer className="shrink-0 border-t border-[var(--shell-border)] p-5 sm:p-6">
+          <ArenaAction key={active.id} debate={active} onChange={seat => updateSeat(active.id, seat)} drawer />
+        </footer>
+      </div>}
+    </dialog>
+  </main>;
+}
+
+function BriefList({ title, items, children }: { title: string; items?: string[]; children?: string }) {
+  if (!items?.length) return null;
+  return <section>
+    <h3 className="font-bold">{title}</h3>
+    {children && <p className="mt-1 text-sm opacity-75">{children}</p>}
+    <ul className="mt-2 list-disc space-y-2 pl-5 text-sm leading-6 opacity-85">
+      {items.map((item, index) => <li key={index}>{item}</li>)}
+    </ul>
+  </section>;
+}
+
+function DiscoverSearch() {
+  const query = useSearchParams().get("q") ?? "";
+  return <DiscoverContent key={query} query={query} />;
+}
+
+export default function DiscoverDebatesPage() {
+  return <Suspense fallback={<main className="dashboard-shell p-6" role="status">Loading public debates…</main>}>
+    <DiscoverSearch />
+  </Suspense>;
 }

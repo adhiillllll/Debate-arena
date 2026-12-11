@@ -2,7 +2,7 @@
 
 import { Suspense, use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { LiveKitRoom, RoomAudioRenderer, useRoomContext, useParticipants, useSpeakingParticipants, useLocalParticipant } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
 import { FiChevronDown } from "react-icons/fi";
@@ -43,10 +43,15 @@ type Peer = {
   debateParticipantStatus: "APPROVED" | "INVITED" | "PENDING" | "REJECTED" | null;
   debateRole: Role | null;
 };
+class RoomRequestError extends Error {
+  constructor(message: string, readonly redirectTo?: string) {
+    super(message);
+  }
+}
 async function request<T>(url: string, method = "GET", body?: object): Promise<T> {
   const res = await fetch(url, { method, cache: "no-store", headers: body ? { "Content-Type": "application/json" } : undefined, body: body && JSON.stringify(body) });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Room request failed.");
+  if (!res.ok) throw new RoomRequestError(data.error || "Room request failed.", res.status === 410 ? data.redirectTo : undefined);
   return data;
 }
 function message(e: unknown) { return e instanceof Error ? e.message : "Room request failed."; }
@@ -74,41 +79,52 @@ export default function Page({ params }: { params: Promise<{ id: string }> }) {
 
 function LiveDebateContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  return <RoomEntry key={id} id={id} />;
+  const spectating = useSearchParams().get("as") === "audience";
+  return <RoomEntry key={`${id}:${spectating}`} id={id} spectating={spectating} />;
 }
-function RoomEntry({ id }: { id: string }) {
-  const [entry, setEntry] = useState<{ connection: Connection; initial: Snapshot; audio: false | { deviceId: string } }>();
+function RoomEntry({ id, spectating }: { id: string; spectating: boolean }) {
+  const router = useRouter();
+  const [entry, setEntry] = useState<{ connection: Connection; initial: Snapshot; deviceId: string }>();
   const [renewed, setRenewed] = useState<Connection>();
   const [error, setError] = useState("");
   const onConnectionError = useCallback((error: Error) => setError(message(error)), []);
-  const getToken = useCallback(() => request<Connection>("/api/livekit-token", "POST", { debateId: id }), [id]);
+  const getToken = useCallback(() => request<Connection>("/api/livekit-token", "POST", {
+    debateId: id, ...(spectating ? { joinAs: "AUDIENCE" } : {}),
+  }), [id, spectating]);
   const connect = useCallback(async () => {
     const connection = await getToken();
     const initial = await request<Snapshot>(`/api/debates/${id}/live`);
-    const audio = connection.participant.canPublish ? { deviceId: savedMicDevice() } : false as const;
-    return { connection, initial, audio };
+    return { connection, initial, deviceId: savedMicDevice() };
   }, [getToken, id]);
   const initialRequest = useRef<ReturnType<typeof connect> | null>(null);
   useEffect(() => {
     let active = true;
     initialRequest.current ??= connect();
-    initialRequest.current.then(value => { if (active) setEntry(value); }).catch(e => { if (active) setError(message(e)); });
+    initialRequest.current.then(value => { if (active) setEntry(value); }).catch(error => {
+      if (!active) return;
+      if (error instanceof RoomRequestError && error.redirectTo) router.replace(error.redirectTo);
+      else setError(message(error));
+    });
     return () => { active = false; };
-  }, [connect]);
+  }, [connect, router]);
   const renewal = useRef<Promise<void> | null>(null);
   const renew = useCallback(() => {
     renewal.current ??= getToken().then(setRenewed).finally(() => { renewal.current = null; });
     return renewal.current;
   }, [getToken]);
   if (!entry) return <RoomConnectionStatus error={error} />;
+  const connection = renewed ?? entry.connection;
+  const canSpeak = !spectating && connection.participant.canPublish;
   // LiveKit updates the connected participant's permissions and refreshes its session token.
   return <main className="arena-room"><LiveKitRoom token={entry.connection.token} serverUrl={entry.connection.serverUrl}
-    audio={entry.audio} video={false} onError={onConnectionError}>
-    <Workspace id={id} initial={entry.initial} connection={renewed ?? entry.connection} renew={renew} />
+    audio={canSpeak} video={false} options={{ audioCaptureDefaults: { deviceId: entry.deviceId } }} onError={onConnectionError}>
+    <Workspace id={id} initial={entry.initial} connection={connection} renew={renew} spectating={spectating} />
   </LiveKitRoom>{error && <p role="alert">{error}</p>}</main>;
 }
 
-function Workspace({ id, connection, initial, renew }: { id: string; connection: Connection; initial: Snapshot; renew: () => Promise<void> }) {
+function Workspace({ id, connection, initial, renew, spectating }: {
+  id: string; connection: Connection; initial: Snapshot; renew: () => Promise<void>; spectating: boolean;
+}) {
   const room = useRoomContext(), router = useRouter();
   const connected = useParticipants(), speakers = useSpeakingParticipants();
   const [snapshot, setSnapshot] = useState(initial);
@@ -145,7 +161,7 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
       if (seq !== generation.current) return;
       const participant = state.participants.find(p => p.id === me.id);
       const status = state.myStatus === "REJECTED" ? "DECLINED" : state.myStatus;
-      const role = participant?.role ?? "AUDIENCE";
+      const role = spectating ? "AUDIENCE" : participant?.role ?? "AUDIENCE";
       setSnapshot(state);
       setVotes(tally);
       if (role !== me.role || (status && status !== me.status)) {
@@ -156,8 +172,12 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
         }
         if (seq === generation.current) await renew();
       }
-    } catch (e) { if (seq === generation.current) setError(message(e)); }
-  }, [base, me, renew, room]);
+    } catch (error) {
+      if (seq !== generation.current) return;
+      if (error instanceof RoomRequestError && error.redirectTo) router.replace(error.redirectTo);
+      else setError(message(error));
+    }
+  }, [base, me, renew, room, router, spectating]);
   useEffect(() => {
     const invalidate = () => { generation.current += 1; };
     let pending: ReturnType<typeof setTimeout>;
@@ -171,9 +191,13 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
   async function action(body: object, voting = false) {
     setBusy(true); setError("");
     try {
-      const { rounds: updatedRounds } = await request<{ rounds?: Round[] }>(
+      const { rounds: updatedRounds, debate: updatedDebate } = await request<{ rounds?: Round[]; debate?: { status: string } }>(
         base + (voting ? "/vote" : "/live"), voting ? "POST" : "PATCH", body
       );
+      if (updatedDebate?.status === "ENDED" && mod) {
+        router.replace(`/debates/${id}/report`);
+        return;
+      }
       if (updatedRounds) setSnapshot(current => ({ ...current, rounds: updatedRounds }));
       await refreshRoomRoster();
     }
@@ -225,7 +249,8 @@ function Workspace({ id, connection, initial, renew }: { id: string; connection:
       {audience ? <span>Listen-Only Audio</span> : <strong>{mod ? [debate.category, debate.durationMinutes + " min", `Debaters: ${assignedDebaters.length}/${debate.maxDebaters}`].filter(Boolean).join(" · ") : debate.title}</strong>}
       {mod && <Invite id={id} />}<span>{me.displayName} · {me.role}</span>
       <div className="room-theme-toggle"><ThemeToggle /></div>
-      {(mod || audience) && <Link href={`/debates/${id}/report`}>Post-Debate Report →</Link>}
+      {(mod || audience) && <Link href={`/debates/${id}/report${mod && debate.status === "LIVE" ? "?generate=1" : ""}`}
+        title={mod && debate.status === "LIVE" ? "End the debate and generate its report" : undefined}>Post-Debate Report →</Link>}
       {audience && <button onClick={leave}>Leave Room</button>}
       {mod && debate.status !== "ENDED" && <button className="danger" disabled={busy} onClick={() => action({ status: debate.status === "LIVE" ? "ENDED" : "LIVE" })}>{debate.status === "LIVE" ? "End Debate" : "Start Debate"}</button>}</header>
     {error && <p role="alert">{error}</p>}
@@ -438,7 +463,7 @@ function Invite({ id }: { id: string }) {
   }
 
   async function copy(path: string) {
-    try { await navigator.clipboard.writeText(location.origin + "/debates/" + id + "/" + path); setLinkFeedback("Link copied."); } catch(e) { setLinkFeedback(message(e)); }
+    try { await navigator.clipboard.writeText(`${window.location.origin}/debates/${id}/${path}`); setLinkFeedback("Link copied."); } catch(e) { setLinkFeedback(message(e)); }
   }
 
   return <div className="invite">
@@ -479,7 +504,7 @@ function Invite({ id }: { id: string }) {
         </article>;
       })}
       <button onClick={() => copy("precheck")}>Copy Debater Precheck Link</button>
-      <button onClick={() => copy("live")}>Copy Audience Voter Link</button>
+      <button onClick={() => copy("live?as=audience")}>Copy Audience Link</button>
       {linkFeedback && <p role="status">{linkFeedback}</p>}
     </section>}
   </div>;

@@ -13,6 +13,7 @@ export default function CreateDebatePage() {
   const [format, setFormat] = useState("1 vs 1");
   const [visibility, setVisibility] = useState("Public");
   const [duration, setDuration] = useState("30 minutes");
+  const [scheduledStart, setScheduledStart] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -34,6 +35,7 @@ export default function CreateDebatePage() {
           format,
           visibility,
           durationMinutes,
+          scheduledAt: scheduledStart ? new Date(scheduledStart).toISOString() : null,
         }),
       });
 
@@ -125,6 +127,19 @@ export default function CreateDebatePage() {
                 placeholder="Explain the context and what participants will debate..."
                 className="w-full resize-y rounded-xl border border-[#D8DDE5] bg-[#FAFAF8] p-3 outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#172940]"
               />
+            </section>
+
+            <section>
+              <label htmlFor="scheduled-start" className="mb-2 block text-sm font-semibold">
+                Scheduled Start Time
+              </label>
+              <input id="scheduled-start" type="datetime-local" value={scheduledStart}
+                onChange={event => setScheduledStart(event.target.value)}
+                aria-describedby="scheduled-start-help"
+                className="w-full rounded-xl border border-[#D8DDE5] bg-[#FAFAF8] p-3 outline-none focus:border-[#D9AD60] dark:border-[#52637C] dark:bg-[#172940]" />
+              <p id="scheduled-start-help" className="mt-1 text-xs text-slate-500 dark:text-slate-300">
+                Uses your local time. Leave blank for an unscheduled debate.
+              </p>
             </section>
 
             {/* Category */}

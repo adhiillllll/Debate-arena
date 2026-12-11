@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 
-type DbDebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED" | "CANCELLED";
+type DbDebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED" | "EXPIRED" | "CANCELLED";
 
 type UserDebateItem = {
   id: string;
@@ -17,6 +17,7 @@ type UserDebateItem = {
   status: DbDebateStatus;
   maxDebaters: number;
   startsAt: string | null;
+  scheduledAt: string | null;
   createdAt: string;
   host: {
     id: string;
@@ -65,6 +66,8 @@ function getDisplayStatus(status: DbDebateStatus): {
         badgeClass:
           "bg-[#EDE8F5] text-[#79649A] dark:bg-[#38324B] dark:text-[#C7B4E3]",
       };
+    case "EXPIRED":
+      return { label: "Expired", badgeClass: "bg-current/10" };
     case "CANCELLED":
       return {
         label: "Cancelled",
@@ -392,6 +395,7 @@ export default function MyDebatesPage() {
                             <span>
                               {formatDate(
                                 debate.votedAt ??
+                                  debate.scheduledAt ??
                                   debate.startsAt ??
                                   debate.createdAt
                               )}
@@ -420,14 +424,15 @@ export default function MyDebatesPage() {
 
                         {/* Direct Stage Actions */}
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          <Link
+                          {!(debate.status === "ENDED" && debate.report) && <Link
                             href={`/debates/${debate.id}/precheck`}
                             className="rounded-xl border border-[#D8DDE5] px-4 py-2.5 text-xs font-semibold transition hover:bg-[#F8F5EC] dark:border-[#52637C] dark:hover:bg-[#304765]"
                           >
-                            Brief & Precheck
-                          </Link>
+                            {debate.status === "EXPIRED" || debate.status === "ENDED" ? "View Topic Brief" : "Brief & Precheck"}
+                          </Link>}
 
                           {debate.status !== "ENDED" &&
+                            debate.status !== "EXPIRED" &&
                             debate.status !== "CANCELLED" && (
                               <Link
                                 href={`/debates/${debate.id}/live`}
@@ -439,7 +444,8 @@ export default function MyDebatesPage() {
                               </Link>
                             )}
 
-                          {(debate.status === "ENDED" || debate.report) && (
+                          {debate.status !== "EXPIRED" &&
+                            (debate.report || (debate.status === "ENDED" && debate.myRole === "MODERATOR")) && (
                             <Link
                               href={`/debates/${debate.id}/report`}
                               className="rounded-xl bg-[#192F50] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30] dark:hover:bg-[#e5bc73]"

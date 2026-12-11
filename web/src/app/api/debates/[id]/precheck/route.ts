@@ -7,6 +7,7 @@ import {
   requestTopicBrief,
 } from "@/lib/ai-service";
 import { rateLimitRequest } from "@/lib/rate-limit";
+import { debateDestination, ENDED_DEBATE_MESSAGE, EXPIRED_DEBATE_MESSAGE, isOpenDebate, syncExpiredDebates } from "@/lib/debate-lifecycle";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,10 +44,12 @@ export async function GET(
       );
     }
 
+    await syncExpiredDebates(debateId);
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
         topicBrief: true,
+        report: { select: { id: true } },
         participants: {
           where: { userId: user.id },
           take: 1,
@@ -86,7 +89,12 @@ export async function GET(
       );
     }
 
-    const submissions = participant?.status === "APPROVED" ? await prisma.debatePrecheckSubmission.findMany({
+    if (debate.status === "ENDED" && debate.report) {
+      return NextResponse.json({ error: ENDED_DEBATE_MESSAGE, redirectTo: debateDestination(debate.id, true) }, { status: 410 });
+    }
+
+    const open = isOpenDebate(debate.status);
+    const submissions = open && participant?.status === "APPROVED" ? await prisma.debatePrecheckSubmission.findMany({
       where: {
         debateId: debate.id,
         participantId: participant.id,
@@ -104,6 +112,7 @@ export async function GET(
         durationMinutes: debate.durationMinutes,
         status: debate.status,
         visibility: debate.visibility,
+        scheduledAt: debate.scheduledAt,
       },
       participant: participant ? {
         id: participant.id,
@@ -112,7 +121,7 @@ export async function GET(
       } : null,
       topicBrief: debate.topicBrief,
       submissions,
-      evidenceSources: debate.debateEvidence.map((item) => ({
+      evidenceSources: (open ? debate.debateEvidence : []).map((item) => ({
         linkId: item.id,
         addedAt: item.addedAt,
         sourceId: item.source.id,
@@ -157,6 +166,7 @@ export async function POST(
       );
     }
 
+    await syncExpiredDebates(debateId);
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
@@ -177,6 +187,11 @@ export async function POST(
         { error: "Join this debate before submitting precheck answers." },
         { status: 403 }
       );
+    }
+    if (!isOpenDebate(debate.status)) {
+      return NextResponse.json({
+        error: debate.status === "EXPIRED" ? EXPIRED_DEBATE_MESSAGE : "The debate is closed.",
+      }, { status: 410 });
     }
 
     const isModerator =
@@ -370,6 +385,7 @@ export async function DELETE(
       );
     }
 
+    await syncExpiredDebates(debateId);
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
@@ -393,6 +409,11 @@ export async function DELETE(
         { error: "Only the moderator can remove linked evidence." },
         { status: 403 }
       );
+    }
+    if (!isOpenDebate(debate.status)) {
+      return NextResponse.json({
+        error: debate.status === "EXPIRED" ? EXPIRED_DEBATE_MESSAGE : "The debate is closed.",
+      }, { status: 410 });
     }
 
     const { searchParams } = new URL(request.url);

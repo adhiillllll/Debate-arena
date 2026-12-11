@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { arenaName, publicUsername, safeFullName } from "@/lib/arena-identity";
 import { syncLiveParticipant } from "@/lib/live-participant";
+import { EXPIRED_DEBATE_MESSAGE, isOpenDebate, syncExpiredDebates } from "@/lib/debate-lifecycle";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPEN_STATUSES = ["DRAFT", "SCHEDULED", "LIVE"] as const;
@@ -31,6 +32,7 @@ export async function GET() {
       );
     }
 
+    await syncExpiredDebates();
     const [records, hostedDebates, pendingRequests] = await Promise.all([
       prisma.debateParticipant.findMany({
         where: {
@@ -107,7 +109,7 @@ export async function GET() {
           ? "1 vs 1"
           : `${item.debate.maxDebaters / 2} vs ${item.debate.maxDebaters / 2}`,
         role: item.role,
-        date: (item.debate.startsAt ?? item.createdAt).toISOString(),
+        date: (item.debate.scheduledAt ?? item.debate.startsAt ?? item.createdAt).toISOString(),
         status: uiStatus as "pending" | "accepted" | "declined",
       };
     });
@@ -156,6 +158,7 @@ export async function POST(request: NextRequest) {
       const requesting = body.action === "request_join";
       return await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+        await syncExpiredDebates(debateId, tx);
         const debate = await tx.debate.findUnique({
           where: { id: debateId },
           select: { hostId: true, visibility: true, status: true },
@@ -163,7 +166,10 @@ export async function POST(request: NextRequest) {
         if (!debate || debate.visibility !== "PUBLIC") {
           return NextResponse.json({ error: "Public debate not found." }, { status: 404 });
         }
-        if (!OPEN_STATUSES.some(status => status === debate.status)) {
+        if (debate.status === "EXPIRED") {
+          return NextResponse.json({ error: EXPIRED_DEBATE_MESSAGE }, { status: 410 });
+        }
+        if (!isOpenDebate(debate.status)) {
           return NextResponse.json({ error: "This debate is closed." }, { status: 409 });
         }
         if (debate.hostId === user.id) {
@@ -219,6 +225,7 @@ export async function POST(request: NextRequest) {
     return await prisma.$transaction(async tx => {
       // The debate row also serializes seat assignments in the live room.
       await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+      await syncExpiredDebates(debateId, tx);
       const debate = await tx.debate.findUnique({
         where: { id: debateId },
         select: {
@@ -236,7 +243,10 @@ export async function POST(request: NextRequest) {
       if (debate.hostId !== user.id && debate.participants.length === 0) {
         return NextResponse.json({ error: "Only the debate moderator can send invitations." }, { status: 403 });
       }
-      if (debate.status === "ENDED" || debate.status === "CANCELLED") {
+      if (debate.status === "EXPIRED") {
+        return NextResponse.json({ error: EXPIRED_DEBATE_MESSAGE }, { status: 410 });
+      }
+      if (!isOpenDebate(debate.status)) {
         return NextResponse.json({ error: "This debate is closed to invitations." }, { status: 400 });
       }
 
@@ -327,6 +337,7 @@ export async function PATCH(request: NextRequest) {
         const [debate] = await tx.$queryRaw<{ id: string; maxDebaters: number }[]>`
           SELECT id, "maxDebaters" FROM debates WHERE id = ${debateId}::uuid FOR UPDATE
         `;
+        await syncExpiredDebates(debateId, tx);
         const pending = debate && await tx.debateParticipant.findFirst({
           where: { ...hostRequest, status: "PENDING" },
           select: { id: true },
@@ -377,6 +388,7 @@ export async function PATCH(request: NextRequest) {
 
       const { debateId } = ownership;
       await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+      await syncExpiredDebates(debateId, tx);
       const invitation = await tx.debateParticipant.findFirst({
         where: { id: invitationId, userId: user.id },
         select: {
@@ -391,7 +403,10 @@ export async function PATCH(request: NextRequest) {
       if (invitation.status !== "INVITED") {
         return { response: NextResponse.json({ error: "This invitation is no longer pending." }, { status: 409 }) };
       }
-      if (!OPEN_STATUSES.some(status => status === invitation.debate.status)) {
+      if (invitation.debate.status === "EXPIRED") {
+        return { response: NextResponse.json({ error: EXPIRED_DEBATE_MESSAGE }, { status: 410 }) };
+      }
+      if (!isOpenDebate(invitation.debate.status)) {
         return { response: NextResponse.json({ error: "This debate is closed to invitations." }, { status: 400 }) };
       }
 

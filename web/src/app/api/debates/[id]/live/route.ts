@@ -3,9 +3,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
 import { arenaName } from "@/lib/arena-identity";
+import { closeActiveRounds, debateDestination, ENDED_DEBATE_MESSAGE, EXPIRED_DEBATE_MESSAGE, isOpenDebate, syncExpiredDebates } from "@/lib/debate-lifecycle";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function closedRoom(debate: { id: string; status: string; report: { id: string } | null }) {
+  if (debate.status !== "EXPIRED" && debate.status !== "ENDED") return null;
+  const expired = debate.status === "EXPIRED";
+  return NextResponse.json({
+    error: expired ? EXPIRED_DEBATE_MESSAGE : ENDED_DEBATE_MESSAGE,
+    redirectTo: debateDestination(debate.id, !expired && Boolean(debate.report)),
+  }, { status: 410 });
+}
 
 const STANDARD_ROUND_TEMPLATE: Array<{
   roundNumber: number;
@@ -63,9 +73,11 @@ export async function GET(
     }
 
     const sync = request.nextUrl.searchParams.has("sync");
+    await syncExpiredDebates(debateId);
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
+        report: { select: { id: true } },
         debateEvidence: { take: sync ? 0 : undefined, select: { source: { select: { title: true, url: true } } } },
         topicBrief: {
           select: { id: true, coreSummary: true },
@@ -129,6 +141,9 @@ export async function GET(
         { status: 403 }
       );
     }
+
+    const closed = closedRoom(debate);
+    if (closed) return closed;
 
     const participantSummaries = debate.participants.map((p) => ({
       id: p.id,
@@ -242,8 +257,7 @@ export async function GET(
       sources: debate.debateEvidence.map(e => e.source),
       participants: participantSummaries.filter((p) => p.status === "APPROVED"),
       myStatus: myParticipant?.status ?? null,
-      joinRequests: debate.hostId === user.id && debate.visibility === "PUBLIC" &&
-        debate.status !== "ENDED" && debate.status !== "CANCELLED"
+      joinRequests: debate.hostId === user.id && debate.visibility === "PUBLIC" && isOpenDebate(debate.status)
         ? participantSummaries.filter(p => p.userId !== user.id && p.role === "DEBATER" && p.status === "PENDING")
         : [],
       comments: recentComments.reverse().map(({ user: author, ...comment }) => ({
@@ -286,9 +300,11 @@ export async function PATCH(
       );
     }
 
+    await syncExpiredDebates(debateId);
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
+        report: { select: { id: true } },
         participants: true,
         rounds: { orderBy: { roundNumber: "asc" } },
       },
@@ -312,6 +328,11 @@ export async function PATCH(
       );
     }
 
+    const closed = closedRoom(debate);
+    if (closed) return closed;
+    if (!isOpenDebate(debate.status)) {
+      return NextResponse.json({ error: "The debate is closed." }, { status: 409 });
+    }
     const body = await request.json();
 
     if (body?.action === "set_audience_comments") {
@@ -393,11 +414,12 @@ export async function PATCH(
       return await prisma.$transaction(async tx => {
         // Serialize round transitions with other moderator updates.
         await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+        await syncExpiredDebates(debateId, tx);
         const latest = await tx.debate.findUniqueOrThrow({
           where: { id: debateId },
           select: { status: true, durationMinutes: true },
         });
-        if (latest.status === "ENDED" || latest.status === "CANCELLED") {
+        if (!isOpenDebate(latest.status)) {
           return NextResponse.json({ error: "The debate is closed." }, { status: 409 });
         }
         const getRounds = () => tx.debateRound.findMany({
@@ -493,10 +515,13 @@ export async function PATCH(
       }
 
       const updatedParticipant = await prisma.$transaction(async tx => {
-        const [room] = await tx.$queryRaw<{ maxDebaters: number }[]>`
-          SELECT "maxDebaters" FROM debates WHERE id = ${debateId}::uuid FOR UPDATE
-        `;
-        if (room && nextRole === "DEBATER") {
+        await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+        await syncExpiredDebates(debateId, tx);
+        const room = await tx.debate.findUnique({
+          where: { id: debateId }, select: { status: true, maxDebaters: true },
+        });
+        if (!room || !isOpenDebate(room.status)) return "closed" as const;
+        if (nextRole === "DEBATER") {
           const occupied = await tx.debateParticipant.count({
             where: { debateId, id: { not: targetId }, role: "DEBATER", status: "APPROVED" },
           });
@@ -507,6 +532,7 @@ export async function PATCH(
           data: { role: nextRole },
         });
       });
+      if (updatedParticipant === "closed") return NextResponse.json({ error: "The debate is closed." }, { status: 409 });
       if (!updatedParticipant) return NextResponse.json({ error: "All debater slots are filled." }, { status: 409 });
       if (!updatedParticipant.count) {
         return NextResponse.json({ error: "Approved participant not found in this debate." }, { status: 404 });
@@ -530,6 +556,14 @@ export async function PATCH(
 
     return await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+      await syncExpiredDebates(debateId, tx);
+      const latest = await tx.debate.findUniqueOrThrow({
+        where: { id: debateId },
+        select: { id: true, status: true, report: { select: { id: true } } },
+      });
+      const closed = closedRoom(latest);
+      if (closed) return closed;
+      if (!isOpenDebate(latest.status)) return NextResponse.json({ error: "The debate is closed." }, { status: 409 });
       const currentRounds = await tx.debateRound.findMany({
         where: { debateId },
         orderBy: { roundNumber: "asc" },
@@ -562,14 +596,7 @@ export async function PATCH(
           }
         }
       } else if (nextStatus === "ENDED") {
-        await tx.debateRound.updateMany({
-          where: {
-            debateId: debate.id,
-            startedAt: { not: null },
-            endedAt: null,
-          },
-          data: { endedAt: now, pausedRemainingSeconds: null },
-        });
+        await closeActiveRounds(tx, debate.id, now);
       }
 
       const updated = await tx.debate.update({

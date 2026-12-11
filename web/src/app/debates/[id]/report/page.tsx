@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useState, use } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 
 type ReportData = {
@@ -51,6 +52,9 @@ function DebateReportContent({
   params: Promise<{ id: string }>;
 }) {
   const { id: debateId } = use(params);
+  const router = useRouter();
+  const autoGenerate = useSearchParams().get("generate") === "1";
+  const autoStarted = useRef<string | null>(null);
 
   const [debateTitle, setDebateTitle] = useState("");
   const [debateStatus, setDebateStatus] = useState("");
@@ -67,6 +71,31 @@ function DebateReportContent({
   const [togglingPublish, setTogglingPublish] = useState(false);
   const [error, setError] = useState("");
 
+  const handleGenerateReport = useCallback(async () => {
+    setGenerating(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/debates/${debateId}/report`, {
+        method: "POST",
+      });
+      const data = await response.json();
+      if (response.status === 410 && data.redirectTo) {
+        router.replace(data.redirectTo);
+        return;
+      }
+      if (data.debateStatus) setDebateStatus(data.debateStatus);
+      if (!response.ok) {
+        throw new Error(data.error ?? "Failed to generate report.");
+      }
+      setReport(data.report);
+      setIsPendingApproval(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Report generation failed.");
+    } finally {
+      setGenerating(false);
+    }
+  }, [debateId, router]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -76,17 +105,25 @@ function DebateReportContent({
           cache: "no-store",
         });
         const data = await response.json();
+        if (cancelled) return;
+        if (response.status === 410 && data.redirectTo) {
+          router.replace(data.redirectTo);
+          return;
+        }
         if (!response.ok) {
           throw new Error(data.error ?? "Failed to load report.");
         }
-        if (cancelled) return;
-
         setDebateTitle(data.debate.title);
         setDebateStatus(data.debate.status);
         setCanGenerate(Boolean(data.canGenerate));
         setIsPendingApproval(Boolean(data.isPendingApproval));
         setStats(data.stats);
         setReport(data.report ?? null);
+        if (autoGenerate && data.canGenerate && autoStarted.current !== debateId &&
+          (data.debate.status === "LIVE" || (data.debate.status === "ENDED" && !data.report))) {
+          autoStarted.current = debateId;
+          void handleGenerateReport();
+        }
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -105,29 +142,7 @@ function DebateReportContent({
     return () => {
       cancelled = true;
     };
-  }, [debateId]);
-
-  async function handleGenerateReport() {
-    setGenerating(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/debates/${debateId}/report`, {
-        method: "POST",
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to generate report.");
-      }
-      setReport(data.report);
-      setIsPendingApproval(false);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Report generation failed."
-      );
-    } finally {
-      setGenerating(false);
-    }
-  }
+  }, [autoGenerate, debateId, handleGenerateReport, router]);
 
   async function handleTogglePublish() {
     if (!report) return;
@@ -163,10 +178,10 @@ function DebateReportContent({
         <div className="mx-auto max-w-5xl">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <Link
-              href={`/debates/${debateId}/live`}
+              href={debateStatus === "ENDED" ? "/debates" : `/debates/${debateId}/live`}
               className="text-sm font-semibold text-[#B58A42] hover:underline dark:text-[#D9AD60]"
             >
-              ← Back to Live Debate Room
+              {debateStatus === "ENDED" ? "← Back to My Debates" : "← Back to Live Debate Room"}
             </Link>
 
             {canGenerate && (

@@ -4,6 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { arenaName } from "@/lib/arena-identity";
 import { requestDebateReport } from "@/lib/ai-service";
 import { rateLimitRequest } from "@/lib/rate-limit";
+import type { DebateStatus } from "@/generated/prisma/enums";
+import { closeActiveRounds, debateDestination, ENDED_DEBATE_MESSAGE, EXPIRED_DEBATE_MESSAGE, syncExpiredDebates } from "@/lib/debate-lifecycle";
+
+export const maxDuration = 60;
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,6 +36,7 @@ export async function GET(
       );
     }
 
+    await syncExpiredDebates(debateId);
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
@@ -69,8 +74,14 @@ export async function GET(
       );
     }
 
-    const canGenerate =
-      debate.hostId === user.id || myParticipant?.role === "MODERATOR";
+    const canGenerate = debate.hostId === user.id ||
+      (myParticipant?.role === "MODERATOR" && myParticipant.status === "APPROVED");
+    if (debate.status === "EXPIRED" || (debate.status === "ENDED" && !debate.report && !canGenerate)) {
+      return NextResponse.json({
+        error: debate.status === "EXPIRED" ? EXPIRED_DEBATE_MESSAGE : ENDED_DEBATE_MESSAGE,
+        redirectTo: debateDestination(debate.id, false),
+      }, { status: 410 });
+    }
 
     const visibleReport =
       debate.report && (canGenerate || debate.report.isPublished)
@@ -107,6 +118,7 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  let debateStatus: DebateStatus | undefined;
   try {
     const { id: debateId } = await params;
 
@@ -130,6 +142,43 @@ export async function POST(
       );
     }
 
+    const access = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM debates WHERE id = ${debateId}::uuid FOR UPDATE`;
+      await syncExpiredDebates(debateId, tx);
+      const debate = await tx.debate.findUnique({
+        where: { id: debateId },
+        select: {
+          id: true,
+          hostId: true,
+          status: true,
+          participants: {
+            where: { userId: user.id, role: "MODERATOR", status: "APPROVED" },
+            select: { id: true },
+            take: 1,
+          },
+        },
+      });
+      if (!debate) {
+        return { response: NextResponse.json({ error: "Debate not found." }, { status: 404 }) };
+      }
+      if (debate.hostId !== user.id && debate.participants.length === 0) {
+        return { response: NextResponse.json({ error: "Only the moderator can generate the post-debate report." }, { status: 403 }) };
+      }
+      if (debate.status === "EXPIRED") {
+        return { response: NextResponse.json({
+          error: EXPIRED_DEBATE_MESSAGE, redirectTo: debateDestination(debate.id, false),
+        }, { status: 410 }) };
+      }
+      if (debate.status === "LIVE") {
+        await closeActiveRounds(tx, debate.id, new Date());
+        await tx.debate.update({ where: { id: debate.id }, data: { status: "ENDED" } });
+        return { status: "ENDED" as const };
+      }
+      return { status: debate.status };
+    });
+    if (access.response) return access.response;
+    debateStatus = access.status;
+
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
@@ -142,8 +191,8 @@ export async function POST(
         },
         transcripts: {
           where: { isFinal: true },
-          orderBy: { createdAt: "asc" },
-          take: 150,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: 180,
         },
         factualClaims: {
           orderBy: { detectedAt: "asc" },
@@ -176,17 +225,6 @@ export async function POST(
       return NextResponse.json({ error: "Debate not found." }, { status: 404 });
     }
 
-    const caller = debate.participants.find((p) => p.userId === user.id);
-    const isModerator =
-      debate.hostId === user.id || caller?.role === "MODERATOR";
-
-    if (!isModerator) {
-      return NextResponse.json(
-        { error: "Only the moderator can generate the post-debate report." },
-        { status: 403 }
-      );
-    }
-
     const voteCounts = new Map<string, number>();
     for (const v of debate.votes) {
       voteCounts.set(
@@ -215,7 +253,9 @@ export async function POST(
       category: debate.category,
       core_summary: debate.topicBrief?.coreSummary ?? null,
       participants: Array.from(participantLookup.values()),
-      transcripts: debate.transcripts.map((t) => {
+      transcripts: debate.transcripts.reverse().sort((a, b) =>
+        (a.startedAt ?? a.createdAt).getTime() - (b.startedAt ?? b.createdAt).getTime()
+      ).map((t) => {
         const speaker = t.participantId
           ? participantLookup.get(t.participantId)
           : undefined;
@@ -264,11 +304,12 @@ export async function POST(
       },
     });
 
-    return NextResponse.json({ report: saved }, { status: 201 });
+    return NextResponse.json({ report: saved, debateStatus }, { status: 201 });
   } catch (error) {
     console.error("POST /api/debates/[id]/report error:", error);
     return NextResponse.json(
       {
+        debateStatus,
         error:
           error instanceof Error
             ? error.message
@@ -303,6 +344,7 @@ export async function PATCH(
       );
     }
 
+    await syncExpiredDebates(debateId);
     const debate = await prisma.debate.findUnique({
       where: { id: debateId },
       include: {
@@ -318,15 +360,20 @@ export async function PATCH(
       return NextResponse.json({ error: "Debate not found." }, { status: 404 });
     }
 
-    const isModerator =
-      debate.hostId === user.id ||
-      debate.participants[0]?.role === "MODERATOR";
+    const caller = debate.participants[0];
+    const isModerator = debate.hostId === user.id ||
+      (caller?.role === "MODERATOR" && caller.status === "APPROVED");
 
     if (!isModerator) {
       return NextResponse.json(
         { error: "Only the moderator can publish or unpublish the report." },
         { status: 403 }
       );
+    }
+    if (debate.status === "EXPIRED") {
+      return NextResponse.json({
+        error: EXPIRED_DEBATE_MESSAGE, redirectTo: debateDestination(debate.id, false),
+      }, { status: 410 });
     }
 
     if (!debate.report) {

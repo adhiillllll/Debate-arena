@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState, use } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import DashboardSidebar from "@/components/dashboard-sidebar";
 import PublicDebateActions, { type DebateParticipation } from "@/components/public-debate-actions";
 
@@ -44,6 +45,7 @@ type DebateSummary = {
   durationMinutes: number;
   status: string;
   visibility: "PUBLIC" | "PRIVATE";
+  scheduledAt: string | null;
 };
 
 type LinkedEvidenceSource = {
@@ -72,6 +74,7 @@ function DebatePrecheckContent({
   params: Promise<{ id: string }>;
 }) {
   const { id: debateId } = use(params);
+  const router = useRouter();
 
   const [debate, setDebate] = useState<DebateSummary | null>(null);
   const [participant, setParticipant] = useState<DebateParticipation | null>(null);
@@ -110,11 +113,14 @@ function DebatePrecheckContent({
         });
         const data = await response.json();
 
+        if (cancelled) return;
+        if (response.status === 410 && data.redirectTo) {
+          router.replace(data.redirectTo);
+          return;
+        }
         if (!response.ok) {
           throw new Error(data.error ?? "Failed to load precheck data.");
         }
-
-        if (cancelled) return;
 
         setDebate(data.debate);
         setParticipant(data.participant ?? null);
@@ -145,18 +151,20 @@ function DebatePrecheckContent({
     return () => {
       cancelled = true;
     };
-  }, [debateId, refreshKey]);
+  }, [debateId, refreshKey, router]);
 
+  const open = debate && ["DRAFT", "SCHEDULED", "LIVE"].includes(debate.status);
+  const poll = open && (participant?.status === "PENDING" || debate.status === "LIVE" || Boolean(debate.scheduledAt));
   useEffect(() => {
-    if (participant?.status !== "PENDING") return;
+    if (!open) return;
     const refresh = () => setRefreshKey(current => current + 1);
-    const timer = setInterval(refresh, 10_000);
+    const timer = poll ? setInterval(refresh, 10_000) : undefined;
     window.addEventListener("focus", refresh);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [participant?.status]);
+  }, [open, poll]);
 
   async function handleGenerateBrief() {
     setGenerating(true);
@@ -308,9 +316,8 @@ function DebatePrecheckContent({
   ).length;
   const allPassed = questions.length > 0 && passedCount === questions.length;
   const role = participant?.status === "APPROVED" ? participant.role : null;
-  const isModerator = role === "MODERATOR";
-  const canPrepare = isModerator || role === "DEBATER";
-  const open = debate && ["DRAFT", "SCHEDULED", "LIVE"].includes(debate.status);
+  const isModerator = open && role === "MODERATOR";
+  const canPrepare = open && (isModerator || role === "DEBATER");
 
   return (
     <main className="dashboard-shell flex min-h-screen flex-col md:flex-row">
@@ -326,7 +333,7 @@ function DebatePrecheckContent({
               ← Back to Dashboard
             </Link>
 
-            {role && <Link
+            {open && role && <Link
               href={`/debates/${debateId}/live`}
               className="rounded-xl bg-[#192F50] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#304765] dark:bg-[#D9AD60] dark:text-[#101D30] dark:hover:bg-[#e5bc73]"
             >
@@ -348,6 +355,9 @@ function DebatePrecheckContent({
                   {error}
                 </div>
               )}
+
+              {debate?.status === "EXPIRED" && <p className="mb-5 text-sm font-semibold">This scheduled debate’s time window has elapsed.</p>}
+              {debate?.status === "ENDED" && <p className="mb-5 text-sm font-semibold">This debate has ended. The topic brief is available below.</p>}
 
               {debate && (
                 <header className="shell-glass mb-6 p-6">
@@ -382,14 +392,14 @@ function DebatePrecheckContent({
                       : "The moderator approves public debater seats."}
                   </p>
                   <PublicDebateActions id={debateId} status={debate.status} participant={participant}
-                    onChange={setParticipant} precheck />
+                    onChange={setParticipant} variant="precheck" />
                 </section>
               )}
-              {debate?.visibility === "PRIVATE" && participant?.status === "INVITED" &&
+              {open && debate?.visibility === "PRIVATE" && participant?.status === "INVITED" &&
                 <Link href="/invitations" className="mb-6 inline-block text-sm font-semibold underline">Accept Invite →</Link>}
 
               {/* Curated Reference Evidence Library */}
-              <section className="shell-glass mb-8 p-6">
+              {open && <section className="shell-glass mb-8 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-lg font-bold">
@@ -584,7 +594,7 @@ function DebatePrecheckContent({
                     ))}
                   </ul>
                 )}
-              </section>
+              </section>}
 
               {/* Topic Brief Overview */}
               {!brief ? (
