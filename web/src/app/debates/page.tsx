@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 
 type DbDebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "ENDED" | "EXPIRED" | "CANCELLED";
 
@@ -172,10 +172,8 @@ export default function MyDebatesPage() {
   const currentDebates = groups[activeTab];
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
-      <DashboardSidebar />
-
-      <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+    <DashboardShell>
+      <div className="p-4 sm:p-6 lg:p-8">
         <div className="mx-auto max-w-7xl">
           {/* Header */}
           <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -492,6 +490,6 @@ export default function MyDebatesPage() {
           </section>
         </div>
       </div>
-    </main>
+    </DashboardShell>
   );
 }

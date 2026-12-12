@@ -132,7 +132,7 @@ export default function DashboardSidebar() {
 
   return (
     <>
-      <aside className="hidden w-60 shrink-0 flex-col self-start overflow-y-auto border-r border-[var(--shell-border)] bg-[var(--shell-surface)] p-4 backdrop-blur-md md:sticky md:top-0 md:flex md:h-dvh">{brand}{controls}</aside>
+      <aside className="hidden border-r border-[var(--shell-border)] bg-[var(--shell-surface)] p-4 backdrop-blur-md md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:justify-between md:self-start md:overflow-y-auto">{brand}{controls}</aside>
       <div className="shell-glass shell-mobile-bar min-w-0 max-w-full overflow-hidden">
         {brand}
         <button type="button" className="shrink-0" aria-label="Open navigation" aria-haspopup="dialog"

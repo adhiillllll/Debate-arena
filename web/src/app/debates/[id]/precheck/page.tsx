@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 import PublicDebateActions, { type DebateParticipation } from "@/components/public-debate-actions";
 
 type PrecheckQuestion = {
@@ -320,10 +320,8 @@ function DebatePrecheckContent({
   const canPrepare = open && (isModerator || role === "DEBATER");
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row">
-      <DashboardSidebar />
-
-      <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+    <DashboardShell>
+      <div className="p-4 sm:p-6 lg:p-8">
         <div className="mx-auto max-w-4xl">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <Link
@@ -779,7 +777,7 @@ function DebatePrecheckContent({
           )}
         </div>
       </div>
-    </main>
+    </DashboardShell>
   );
 }
 
@@ -791,9 +789,9 @@ export default function DebatePrecheckPage({
   return (
     <Suspense
       fallback={
-        <main className="dashboard-shell flex min-h-screen items-center justify-center">
-          Loading debate precheck workspace...
-        </main>
+        <DashboardShell>
+          <p className="p-6" role="status">Loading debate precheck workspace...</p>
+        </DashboardShell>
       }
     >
       <DebatePrecheckContent params={params} />

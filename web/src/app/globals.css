@@ -49,7 +49,7 @@ html.dark {
 html,
 body {
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -60,6 +60,7 @@ body {
 
 /* Keep dashboard interaction styles scoped away from authentication pages. */
 .dashboard-shell {
+  overflow-x: clip;
   overflow-wrap: anywhere;
   background: radial-gradient(ellipse at top right, var(--shell-glow), transparent 60%), var(--shell-canvas);
   background-attachment: fixed;

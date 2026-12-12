@@ -19,6 +19,16 @@ export function safeFullName(value: unknown) {
   return value.trim() || null;
 }
 
+export function formatSafeMemberName(displayName?: string | null, username?: string | null) {
+  const handle = publicUsername(username?.trim());
+  const secondaryHandle = handle ? `@${handle}` : null;
+  const name = safeFullName(displayName);
+  if (!name || /^debate user$/i.test(name) || name.includes("@") || /^[a-z][a-z0-9._+-]*[0-9]{2,}$/i.test(name)) {
+    return { name: secondaryHandle ?? "Arena member", secondaryHandle: null };
+  }
+  return { name, secondaryHandle };
+}
+
 export function arenaName(profile: { username?: string | null; displayName?: string | null } | null, fallback: string) {
   const handle = publicUsername(profile?.username);
   return handle ?? safeFullName(profile?.displayName) ?? fallback;

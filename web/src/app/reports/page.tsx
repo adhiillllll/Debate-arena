@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@/lib/supabase/server";
 
@@ -15,18 +15,17 @@ const reportDate = new Intl.DateTimeFormat("en-US", {
 
 export default function ReportsPage() {
   return (
-    <div className="dashboard-shell flex min-h-dvh flex-col md:flex-row">
-      <DashboardSidebar />
+    <DashboardShell>
       <Suspense
         fallback={
-          <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 p-5 sm:p-8">
+          <div className="mx-auto max-w-6xl p-5 sm:p-8">
             <p className="text-sm opacity-75">Loading reports…</p>
-          </main>
+          </div>
         }
       >
         <ReportsContent />
       </Suspense>
-    </div>
+    </DashboardShell>
   );
 }
 
@@ -88,7 +87,7 @@ async function ReportsContent() {
   );
 
   return (
-    <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 space-y-5 p-5 sm:p-8">
+    <div className="mx-auto max-w-6xl space-y-5 p-5 sm:p-8">
       <h1 className="text-3xl font-bold tracking-tight">Post-Debate Reports</h1>
       <dl className="shell-glass grid grid-cols-2 divide-x divide-[var(--shell-border)] rounded-2xl! py-3">
         <div className="px-5">
@@ -144,6 +143,6 @@ async function ReportsContent() {
           </Link>
         </div>
       )}
-    </main>
+    </div>
   );
 }

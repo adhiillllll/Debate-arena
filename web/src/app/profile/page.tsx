@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 import SignOutButton from "@/components/auth/signout-button";
 import { normalizeUsername, usernameHint, usernamePattern } from "@/lib/arena-identity";
 
@@ -199,9 +199,8 @@ export default function ProfilePage() {
   ];
 
   return (
-    <div className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
-      <DashboardSidebar />
-      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+    <DashboardShell>
+      <div className="p-4 sm:p-6 lg:p-8">
         <div className="mx-auto max-w-7xl space-y-8">
           <header>
             <p className="text-sm font-medium text-[#B58A42] dark:text-[#D9AD60]">
@@ -569,7 +568,7 @@ export default function ProfilePage() {
             </div>
           </div>
         </div>
-      </main>
-    </div>
+      </div>
+    </DashboardShell>
   );
 }

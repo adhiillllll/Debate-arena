@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 import DebateJoinRequests, { type DebateJoinRequest } from "@/components/debate-join-requests";
 
 type Invitation = {
@@ -11,8 +11,7 @@ type Invitation = {
   debateId: string;
   debateTitle: string;
   debateStatus: string;
-  from: string;
-  fromUsername: string | null;
+  invitedBy: string;
   category: string;
   format: string;
   role: string;
@@ -189,10 +188,8 @@ export default function InvitationsPage() {
   ).length;
 
   return (
-    <div className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
-      <DashboardSidebar />
-
-      <main className="min-w-0 flex-1">
+    <DashboardShell>
+      <div>
         <div className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
           {/* Header */}
           <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -412,13 +409,8 @@ export default function InvitationsPage() {
                       <p className="mt-2 text-sm text-gray-600 dark:text-slate-300">
                         Invited by{" "}
                         <span className="font-semibold text-[#192F50] dark:text-[#F8F5EC]">
-                          {invitation.from}
+                          {invitation.invitedBy}
                         </span>
-                        {invitation.fromUsername && (
-                          <span className="ml-1 text-xs text-gray-400">
-                            (@{invitation.fromUsername})
-                          </span>
-                        )}
                       </p>
 
                       <p className="mt-1 text-xs text-gray-500 dark:text-slate-300">
@@ -474,7 +466,7 @@ export default function InvitationsPage() {
             </div>
           )}
         </div>
-      </main>
-    </div>
+      </div>
+    </DashboardShell>
   );
 }

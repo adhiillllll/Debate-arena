@@ -1,13 +1,12 @@
 import Link from "next/link";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 import ThemeToggle from "@/components/theme-toggle";
 import SignOutButton from "@/components/auth/signout-button";
 
 export default function SettingsPage() {
   return (
-    <div className="dashboard-shell flex min-h-screen flex-col md:flex-row">
-      <DashboardSidebar />
-      <main className="w-full min-w-0 max-w-3xl space-y-5 p-5 sm:p-8">
+    <DashboardShell>
+      <div className="max-w-3xl space-y-5 p-5 sm:p-8">
         <h1 className="text-3xl font-bold">Settings</h1>
         <section className="shell-glass rounded-2xl! p-5">
           <h2 className="text-xl font-bold">Appearance</h2>
@@ -21,7 +20,7 @@ export default function SettingsPage() {
             <SignOutButton />
           </div>
         </section>
-      </main>
-    </div>
+      </div>
+    </DashboardShell>
   );
 }

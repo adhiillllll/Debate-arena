@@ -4,7 +4,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { FiX } from "react-icons/fi";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 import PublicDebateActions, { type DebateParticipation } from "@/components/public-debate-actions";
 
 type DebateStatus = "DRAFT" | "SCHEDULED" | "LIVE" | "EXPIRED" | "ENDED";
@@ -153,9 +153,8 @@ function DiscoverContent({ query }: { query: string }) {
   ).sort((a, b) => states[a.status].rank - states[b.status].rank);
   const active = selection && (debates.find(debate => debate.id === selection.id) ?? selection);
 
-  return <main className="dashboard-shell flex min-h-dvh flex-col md:h-dvh md:flex-row md:overflow-y-auto dark:[color-scheme:dark]">
-    <DashboardSidebar />
-    <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+  return <>
+    <div className="p-4 sm:p-6 lg:p-8">
       <div className="mx-auto max-w-7xl">
         <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-3xl font-bold">Discover Debates</h1>
@@ -258,7 +257,7 @@ function DiscoverContent({ query }: { query: string }) {
         </footer>
       </div>}
     </dialog>
-  </main>;
+  </>;
 }
 
 function BriefList({ title, items, children }: { title: string; items?: string[]; children?: string }) {
@@ -278,7 +277,9 @@ function DiscoverSearch() {
 }
 
 export default function DiscoverDebatesPage() {
-  return <Suspense fallback={<main className="dashboard-shell p-6" role="status">Loading public debates…</main>}>
-    <DiscoverSearch />
-  </Suspense>;
+  return <DashboardShell>
+    <Suspense fallback={<p className="p-6" role="status">Loading public debates…</p>}>
+      <DiscoverSearch />
+    </Suspense>
+  </DashboardShell>;
 }

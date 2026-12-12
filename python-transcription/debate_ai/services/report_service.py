@@ -23,7 +23,7 @@ def generate_debate_report(
 
     transcripts_text = "\n".join(
         f"[{t.timestamp}] {t.speaker_name} ({t.role}): {t.text}"
-        for t in req.transcripts[:150]
+        for t in req.transcripts[-180:]
     ) or "No finalized utterances recorded."
 
     claims_text = "\n".join(

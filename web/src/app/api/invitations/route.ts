@@ -2,7 +2,7 @@ import { rateLimitRequest } from "@/lib/rate-limit";
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
-import { arenaName, publicUsername, safeFullName } from "@/lib/arena-identity";
+import { arenaName, formatSafeMemberName, publicUsername, safeFullName } from "@/lib/arena-identity";
 import { syncLiveParticipant } from "@/lib/live-participant";
 import { EXPIRED_DEBATE_MESSAGE, isOpenDebate, syncExpiredDebates } from "@/lib/debate-lifecycle";
 
@@ -90,6 +90,9 @@ export async function GET() {
     ]);
 
     const incomingInvites = records.map((item) => {
+      const host = item.debate.host;
+      const hostHandle = publicUsername(host.username?.trim());
+      const hostName = formatSafeMemberName(host.displayName).name;
       const uiStatus =
         item.status === "APPROVED"
           ? "accepted"
@@ -102,8 +105,9 @@ export async function GET() {
         debateId: item.debate.id,
         debateTitle: item.debate.title,
         debateStatus: item.debate.status,
-        from: arenaName(item.debate.host, "Moderator"),
-        fromUsername: publicUsername(item.debate.host.username),
+        invitedBy: hostHandle ? `@${hostHandle}` : hostName,
+        from: hostHandle ?? hostName,
+        fromUsername: hostHandle,
         category: item.debate.category ?? "General",
         format: item.debate.maxDebaters === 2
           ? "1 vs 1"

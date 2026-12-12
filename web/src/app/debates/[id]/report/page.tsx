@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 
 type ReportData = {
   executive_summary: string;
@@ -171,10 +171,8 @@ function DebateReportContent({
   const data = report?.reportData;
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row">
-      <DashboardSidebar />
-
-      <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+    <DashboardShell>
+      <div className="p-4 sm:p-6 lg:p-8">
         <div className="mx-auto max-w-5xl">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <Link
@@ -448,7 +446,7 @@ function DebateReportContent({
           )}
         </div>
       </div>
-    </main>
+    </DashboardShell>
   );
 }
 
@@ -460,9 +458,9 @@ export default function DebateReportPage({
   return (
     <Suspense
       fallback={
-        <main className="dashboard-shell flex min-h-screen items-center justify-center">
-          Loading post-debate analytical report...
-        </main>
+        <DashboardShell>
+          <p className="p-6" role="status">Loading post-debate analytical report...</p>
+        </DashboardShell>
       }
     >
       <DebateReportContent params={params} />

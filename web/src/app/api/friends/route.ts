@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
-import { arenaName, publicUsername, safeFullName } from "@/lib/arena-identity";
+import { formatSafeMemberName, publicUsername } from "@/lib/arena-identity";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -53,35 +53,31 @@ export async function GET(request: NextRequest) {
       select: { debateId: true },
     });
     const myDebateIds = myParticipations.map((p) => p.debateId);
+    const sharedParticipation = { status: "APPROVED" as const, debateId: { in: myDebateIds } };
 
     const [users, hostedDebates] = await Promise.all([
       prisma.user.findMany({
         where: {
           id: { not: user.id },
-          ...(acceptedOnly && {
-            debateParticipations: {
-              some: { status: "APPROVED", debateId: { in: myDebateIds } },
-            },
-          }),
-          ...(query
-            ? {
-                OR: [
-                  { displayName: { contains: query, mode: "insensitive" } },
-                  {
-                    username: {
-                      contains: query.replace(/^@+/, ""),
-                      mode: "insensitive",
-                    },
-                  },
-                ],
-              }
-            : {}),
+          ...(acceptedOnly
+            ? { debateParticipations: { some: sharedParticipation } }
+            : { OR: [{ username: { not: "" } }, { debateParticipations: { some: sharedParticipation } }] }),
         },
-        orderBy: { updatedAt: "desc" },
-        take: debateId || query || acceptedOnly ? undefined : 40,
-        include: {
+        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+        select: {
+          id: true,
+          username: true,
+          displayName: true,
+          updatedAt: true,
+          _count: { select: { debateParticipations: { where: { status: "APPROVED" } } } },
           debateParticipations: {
-            where: debateId ? { OR: [{ status: "APPROVED" }, { debateId }] } : { status: "APPROVED" },
+            where: {
+              OR: [
+                sharedParticipation,
+                { status: "APPROVED", debate: { status: "LIVE" } },
+                ...(debateId ? [{ debateId }] : []),
+              ],
+            },
             select: {
               debateId: true,
               role: true,
@@ -109,8 +105,9 @@ export async function GET(request: NextRequest) {
 
     const myDebateSet = new Set(myDebateIds);
     const fifteenMinutesAgo = Date.now() - 15 * 60 * 1000;
+    const showTestAccounts = /(?:^|[^a-z0-9])(?:demo|qa)(?=$|[^a-z0-9])|_(?:demo|qa)/i.test(query);
 
-    const peers = users.map((u) => {
+    const candidates = users.flatMap((u) => {
       const approvedParticipations = u.debateParticipations.filter(p => p.status === "APPROVED");
       const debateParticipant = u.debateParticipations.find(p => p.debateId === debateId);
       const sharedDebatesCount = approvedParticipations.filter((p) =>
@@ -123,24 +120,44 @@ export async function GET(request: NextRequest) {
 
       const recentlyActive =
         inLiveDebate || u.updatedAt.getTime() >= fifteenMinutesAgo;
-      const handle = publicUsername(u.username);
+      const handle = publicUsername(u.username?.trim());
+      if ((!handle && sharedDebatesCount === 0) || (handle && !showTestAccounts && /_(?:demo|qa)/i.test(handle))) {
+        return [];
+      }
 
-      return {
+      return [{
         id: u.id,
-        name: safeFullName(u.displayName) ?? arenaName(u, "Debate User"),
-        username: handle ? `@${handle}` : "No @username",
+        ...formatSafeMemberName(u.displayName, handle),
+        username: handle ? `@${handle}` : "",
         rawUsername: handle,
         status: recentlyActive ? ("online" as const) : ("offline" as const),
         inLiveDebate,
-        debates: approvedParticipations.length,
+        debates: u._count.debateParticipations,
         sharedDebates: sharedDebatesCount,
         accepted: sharedDebatesCount > 0,
         ...(debateId && {
           debateParticipantStatus: debateParticipant?.status ?? null,
           debateRole: debateParticipant?.role ?? null,
         }),
-      };
+      }];
     });
+
+    const byIdentity = new Map<string, (typeof candidates)[number]>();
+    const userIds = new Set<string>();
+    candidates.sort((a, b) => b.sharedDebates - a.sharedDebates || b.debates - a.debates);
+    for (const peer of candidates) {
+      const identity = peer.rawUsername ? `handle:${peer.rawUsername.toLowerCase()}` : `id:${peer.id}`;
+      if (byIdentity.has(identity) || userIds.has(peer.id)) continue;
+      byIdentity.set(identity, peer);
+      userIds.add(peer.id);
+    }
+
+    const search = query.toLowerCase();
+    const handleSearch = search.replace(/^@+/, "");
+    const peers = [...byIdentity.values()].filter(peer =>
+      !search || peer.name.toLowerCase().includes(search) ||
+      peer.rawUsername?.toLowerCase().includes(handleSearch)
+    );
 
     // Sort co-debaters first, then active users, then total debates
     peers.sort((a, b) => {
@@ -156,7 +173,10 @@ export async function GET(request: NextRequest) {
       return b.debates - a.debates;
     });
 
-    return NextResponse.json({ peers, hostedDebates });
+    return NextResponse.json({
+      peers: debateId || query || acceptedOnly ? peers : peers.slice(0, 40),
+      hostedDebates,
+    });
   } catch (error) {
     console.error("GET /api/friends error:", error);
     return NextResponse.json(

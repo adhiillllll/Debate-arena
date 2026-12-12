@@ -1,14 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 
 type Peer = {
   id: string;
   name: string;
-  username: string;
-  rawUsername: string | null;
+  secondaryHandle: string | null;
   status: "online" | "offline";
   inLiveDebate: boolean;
   debates: number;
@@ -22,9 +21,8 @@ type HostedDebateOption = {
 };
 
 export default function FriendsPage() {
-  const [peers, setPeers] = useState<Peer[]>([]);
+  const [directory, setDirectory] = useState<{ query: string; revision: number; peers: Peer[]; error?: string }>();
   const [hostedDebates, setHostedDebates] = useState<HostedDebateOption[]>([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedTab, setSelectedTab] = useState<"all" | "peers" | "online">(
     "all"
@@ -38,19 +36,25 @@ export default function FriendsPage() {
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const query = search.trim();
+  const currentDirectory = directory?.query === query && directory.revision === refreshKey ? directory : undefined;
+  const loading = !currentDirectory;
+  const peers = currentDirectory?.peers ?? [];
+  const displayedError = error || currentDirectory?.error;
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
 
     async function loadPeers() {
       try {
-        const response = await fetch("/api/friends", { cache: "no-store" });
+        const path = query ? `/api/friends?${new URLSearchParams({ q: query })}` : "/api/friends";
+        const response = await fetch(path, { cache: "no-store", signal: controller.signal });
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error ?? "Failed to load community peers.");
         }
-        if (!active) return;
-        setPeers(Array.isArray(data.peers) ? data.peers : []);
+        if (controller.signal.aborted) return;
+        setDirectory({ query, revision: refreshKey, peers: Array.isArray(data.peers) ? data.peers : [] });
         const hosted = Array.isArray(data.hostedDebates)
           ? data.hostedDebates
           : [];
@@ -58,49 +62,33 @@ export default function FriendsPage() {
         if (hosted.length > 0) {
           setSelectedDebateId((prev) => prev || hosted[0].id);
         }
-        setError("");
       } catch (err) {
-        if (active) {
-          setError(
-            err instanceof Error ? err.message : "Could not load arena peers."
-          );
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
+        if (!controller.signal.aborted) {
+          setDirectory({
+            query, revision: refreshKey, peers: [],
+            error: err instanceof Error ? err.message : "Could not load arena peers.",
+          });
         }
       }
     }
 
-    void loadPeers();
-
+    const timer = setTimeout(loadPeers, query ? 200 : 0);
     return () => {
-      active = false;
+      clearTimeout(timer);
+      controller.abort();
     };
-  }, [refreshKey]);
+  }, [query, refreshKey]);
 
   const refreshPeers = () => {
-    setLoading(true);
     setError("");
     setRefreshKey((prev) => prev + 1);
   };
 
-  const filteredPeers = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return peers.filter((peer) => {
-      const matchesSearch =
-        !query ||
-        peer.name.toLowerCase().includes(query) ||
-        peer.username.toLowerCase().includes(query);
-
-      const matchesTab =
-        selectedTab === "all" ||
-        (selectedTab === "peers" && peer.sharedDebates > 0) ||
-        (selectedTab === "online" && peer.status === "online");
-
-      return matchesSearch && matchesTab;
-    });
-  }, [peers, search, selectedTab]);
+  const filteredPeers = peers.filter(peer =>
+    selectedTab === "all" ||
+    (selectedTab === "peers" && peer.sharedDebates > 0) ||
+    (selectedTab === "online" && peer.status === "online")
+  );
 
   const sendDirectInvite = async (peer: Peer) => {
     if (!selectedDebateId) return;
@@ -135,10 +123,8 @@ export default function FriendsPage() {
   const coDebatersCount = peers.filter((p) => p.sharedDebates > 0).length;
 
   return (
-    <div className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
-      <DashboardSidebar />
-
-      <main className="min-w-0 flex-1">
+    <DashboardShell>
+      <div>
         <div className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
           <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
@@ -164,12 +150,12 @@ export default function FriendsPage() {
             </button>
           </div>
 
-          {error && (
+          {displayedError && (
             <div
               role="alert"
               className="mb-6 rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
             >
-              {error}
+              {displayedError}
             </div>
           )}
 
@@ -301,10 +287,10 @@ export default function FriendsPage() {
                 return (
                   <div
                     key={peer.id}
-                    className="shell-glass p-5"
+                    className="shell-glass min-w-0 p-5"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div className="flex items-center gap-4">
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
+                      <div className="flex min-w-0 flex-1 basis-52 items-center gap-4">
                         <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#192F50] font-bold text-white">
                           {initials}
 
@@ -317,9 +303,9 @@ export default function FriendsPage() {
                           />
                         </div>
 
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="font-semibold">{peer.name}</h2>
+                            <h2 className="max-w-full truncate font-semibold" title={peer.name}>{peer.name}</h2>
                             {peer.sharedDebates > 0 && (
                               <span className="rounded-full bg-[#F3EBDD] px-2.5 py-0.5 text-[11px] font-medium text-[#9B7435] dark:bg-[#2B3543] dark:text-[#D9AD60]">
                                 {peer.sharedDebates} shared{" "}
@@ -332,9 +318,11 @@ export default function FriendsPage() {
                               </span>
                             )}
                           </div>
-                          <p className="text-sm text-gray-500 dark:text-slate-300">
-                            {peer.username}
-                          </p>
+                          {peer.secondaryHandle && peer.secondaryHandle.toLowerCase() !== peer.name.toLowerCase() && (
+                            <p className="truncate text-sm text-gray-500 dark:text-slate-300" title={peer.secondaryHandle}>
+                              {peer.secondaryHandle}
+                            </p>
+                          )}
                           <p className="mt-1 text-xs text-gray-500 dark:text-slate-300">
                             {peer.debates}{" "}
                             {peer.debates === 1 ? "debate" : "debates"}{" "}
@@ -412,7 +400,7 @@ export default function FriendsPage() {
             </div>
           )}
         </div>
-      </main>
-    </div>
+      </div>
+    </DashboardShell>
   );
 }

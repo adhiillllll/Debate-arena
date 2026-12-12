@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import DashboardSidebar from "@/components/dashboard-sidebar";
+import DashboardShell from "@/components/dashboard-shell";
 
 export default function CreateDebatePage() {
   const router = useRouter();
@@ -55,10 +55,8 @@ export default function CreateDebatePage() {
   }
 
   return (
-    <main className="dashboard-shell flex min-h-screen flex-col md:flex-row dark:[color-scheme:dark]">
-      <DashboardSidebar />
-
-      <div className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+    <DashboardShell>
+      <div className="p-4 sm:p-6 lg:p-8">
         <div className="mx-auto max-w-4xl">
           <Link
             href="/"
@@ -289,6 +287,6 @@ export default function CreateDebatePage() {
           </form>
         </div>
       </div>
-    </main>
+    </DashboardShell>
   );
 }
