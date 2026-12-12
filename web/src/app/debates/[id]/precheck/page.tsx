@@ -789,9 +789,9 @@ export default function DebatePrecheckPage({
   return (
     <Suspense
       fallback={
-        <DashboardShell>
-          <p className="p-6" role="status">Loading debate precheck workspace...</p>
-        </DashboardShell>
+        <main className="flex min-h-dvh items-center justify-center bg-[#F8F5EC] p-6 text-[#192F50] dark:bg-[#101D30] dark:text-[#F8F5EC]" role="status">
+          Loading debate precheck workspace...
+        </main>
       }
     >
       <DebatePrecheckContent params={params} />
